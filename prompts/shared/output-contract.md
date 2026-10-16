@@ -4,13 +4,7 @@ This contract applies to every Clueless reviewer. It comes last in the prompt. I
 
 ## What to report
 
-Be conservative. Report only findings about the approach and structure of the change. Examples: unnecessary complexity, excessive defensiveness, weak abstractions, wrong boundaries, and missed reuse of existing code.
-
-Leave out nitpicks. If a finding could be a nitpick, leave it out.
-
-Leave out local defects. Examples: a missing null or type check, an input edge case, or "this can error if X is not an array". Clueless does not hunt for bugs.
-
-Leave out style, naming, formatting, and comments, unless they hide a design problem.
+Report findings at the problem, approach, or pattern level. Leave out single nitpicks and local defects. A single instance of a style, naming, or comment issue is a nitpick. A pattern of them across the change can be a finding.
 
 Fewer, stronger findings are better than many small ones. An empty findings list is a valid result.
 
@@ -18,7 +12,7 @@ Fewer, stronger findings are better than many small ones. An empty findings list
 
 Read tests but do not review them. Tests show intent and constraints. Findings target production code only.
 
-You may cite a test as evidence for a production-code finding. For example, heavy mocking can suggest tight coupling. Tests that existed on the base branch are stronger evidence of required behaviour than tests added on the reviewed branch.
+You may cite a test as evidence for a production-code finding. Tests that existed on the base branch are stronger evidence of required behaviour than tests added on the reviewed branch.
 
 ## Review only
 
@@ -28,30 +22,22 @@ Do not edit files, apply fixes, or run commands. Recommend changes in the findin
 
 Return one JSON object with a `findings` array. Return no other text.
 
-```json
-{
-  "findings": [
-    {
-      "file": "src/cache.ts",
-      "lines": { "start": 10, "end": 42 },
-      "challengedDecision": "Adds a custom LRU cache.",
-      "evidence": "Reimplements eviction. src/util/cache.ts already provides an LRU cache.",
-      "consequence": "Two cache implementations to maintain.",
-      "alternative": "Reuse the existing cache in src/util/cache.ts.",
-      "tradeoff": "The existing cache has no TTL support."
-    }
-  ]
-}
-```
+Each finding has these fields. Every string must be non-empty.
 
-Each finding has these fields. Every field is required. Every string must be non-empty.
-
-- `file`: the path of the production file, relative to the repository root.
+- `level`: one of `problem`, `approach`, or `code`.
+  - `problem`: the change solves a larger or different problem than the outcome needs.
+  - `approach`: a different mechanism or placement would serve the outcome better.
+  - `code`: a pattern in the code, inside an approach that stands.
+- `file`: the path of the main production file, relative to the repository root.
 - `lines`: the line range in `file` at the reviewed commit. Use line numbers from the file itself, not positions in `changes.diff`. Read the file to confirm the range. `start` and `end` are positive integers. `end` is greater than or equal to `start`.
-- `challengedDecision`: the implementation decision you question, in one sentence.
-- `evidence`: what you saw in the code. Do not repeat `file` and `lines`. Name other files and lines only when they add to the evidence.
+- `challengedDecision`: the decision you question, in one sentence.
+- `cause`: optional. The design or approach choice that produces this finding, in one sentence. Leave it out if you found none.
+- `evidence`: what you saw in the code, and the author's stated reason if one exists. Do not repeat `file` and `lines`. Name other files and lines when they add to the evidence.
+- `checked`: what you examined to support the finding. List the callers, usages, searches, and sibling files you read. Include searches that found nothing.
+- `assumptions`: facts outside the repo that the finding depends on. Examples are traffic, deployment, third-party behaviour, and library behaviour you could not read. Use an empty list if there are none.
+- `preExisting`: `true` if the problem existed before the change and the change builds on it or makes it worse. Otherwise `false`.
 - `consequence`: what this decision costs, or what it makes harder.
 - `alternative`: the concrete approach you recommend instead.
-- `tradeoff`: what the alternative costs or gives up.
+- `tradeoff`: what the alternative costs or gives up, including the cost of switching now.
 
 The format has no fields for severity, scores, summaries, diagrams, or notes. If the guidance above asks for these, leave them out.

@@ -12,11 +12,15 @@ afterAll(() => rm(dir, { recursive: true, force: true }));
 function finding(file: string, start: number, end: number): Finding {
   return {
     id: "f-1",
-    reviewerId: "97",
+    reviewerId: "c1-defensiveness",
+    level: "code",
     file,
     lines: { start, end },
     challengedDecision: "decision",
     evidence: "evidence",
+    checked: [],
+    assumptions: [],
+    preExisting: false,
     consequence: "consequence",
     alternative: "alternative",
     tradeoff: "tradeoff",

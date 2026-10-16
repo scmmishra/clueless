@@ -56,21 +56,33 @@ export function renderReport(input: ReportInput): string {
 function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {
   const sources = group.sourceFindingIds.flatMap((id) => findingsById.get(id) ?? []);
   const reviewers = [...new Set(sources.map((finding) => finding.reviewerId))];
+  const assumptions = [...new Set(sources.flatMap((finding) => finding.assumptions))];
+  const tags = [
+    `\`${group.level}\``,
+    `\`${group.priority}\``,
+    `raised by ${reviewers.join(", ")}`,
+    ...(sources.some((finding) => finding.preExisting) ? ["builds on pre-existing code"] : []),
+    DELIBERATION_STATUS,
+  ];
 
   // Markdown joins consecutive lines into one paragraph, so every field gets its own block.
   const lines = [
     `### ${number}. ${group.summary}`,
     "",
-    `\`${group.priority}\` · raised by ${reviewers.join(", ")} · ${DELIBERATION_STATUS}`,
+    tags.join(" · "),
     "",
   ];
   lines.push(`**Decision:** ${group.decision}`, "");
+  if (group.cause) lines.push(`**Cause:** ${group.cause}`, "");
   lines.push(`**Locations:** ${locations(sources).join(", ")}`, "");
   lines.push("**Evidence:**", "", ...group.evidence.map((item) => `- ${item}`), "");
   lines.push(`**Consequence:** ${group.consequence}`, "");
   lines.push(group.remedies.length > 1 ? "**Alternatives:**" : "**Alternative:**", "");
   lines.push(...group.remedies.map((remedy) => `- ${remedy}`), "");
   lines.push(`**Tradeoff:** ${group.tradeoff}`, "");
+  if (assumptions.length > 0) {
+    lines.push("**Assumptions:**", "", ...assumptions.map((item) => `- ${item}`), "");
+  }
   if (group.contradictions.length > 0) {
     lines.push("**Contradictions:**", "", ...group.contradictions.map((item) => `- ${item}`), "");
   }

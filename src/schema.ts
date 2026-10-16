@@ -11,13 +11,20 @@ export const LineRangeSchema = z
     message: "end must be greater than or equal to start",
   });
 
+export const LevelSchema = z.enum(["problem", "approach", "code"]);
+
 export const FindingSchema = z.object({
   id: z.string().min(1),
   reviewerId: z.string().min(1),
+  level: LevelSchema,
   file: z.string().min(1),
   lines: LineRangeSchema,
   challengedDecision: z.string().min(1),
+  cause: z.string().min(1).optional(),
   evidence: z.string().min(1),
+  checked: z.array(z.string().min(1)),
+  assumptions: z.array(z.string().min(1)),
+  preExisting: z.boolean(),
   consequence: z.string().min(1),
   alternative: z.string().min(1),
   tradeoff: z.string().min(1),
@@ -38,6 +45,7 @@ export const CompiledGroupSchema = z.object({
   id: z.string().min(1),
   priority: PrioritySchema,
   summary: z.string().min(1),
+  cause: z.string().min(1).optional(),
   sourceFindingIds: z.array(z.string().min(1)).min(1),
   // Merged from the source findings, so the report states each point once.
   decision: z.string().min(1),
@@ -64,5 +72,7 @@ export type Priority = z.infer<typeof PrioritySchema>;
 export type IntentBrief = z.infer<typeof IntentBriefSchema>;
 export type Finding = z.infer<typeof FindingSchema>;
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
-export type CompiledGroup = z.infer<typeof CompiledGroupSchema>;
-export type CompiledFindings = z.infer<typeof CompiledFindingsSchema>;
+export type Level = z.infer<typeof LevelSchema>;
+// Clueless derives a group's level from its source findings, so Compile does not write it.
+export type CompiledGroup = z.infer<typeof CompiledGroupSchema> & { level: Level };
+export type CompiledFindings = { groups: CompiledGroup[] };

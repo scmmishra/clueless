@@ -3,11 +3,15 @@ import { FindingSchema } from "../src/schema.ts";
 
 const validFinding = {
   id: "f-1",
-  reviewerId: "boring-engineering",
+  reviewerId: "c4-reuse",
+  level: "code",
   file: "src/cache.ts",
   lines: { start: 10, end: 42 },
   challengedDecision: "Adds a custom LRU cache.",
   evidence: "src/cache.ts:10-42 reimplements eviction.",
+  checked: ["grep for LRU"],
+  assumptions: [],
+  preExisting: false,
   consequence: "Two cache implementations to maintain.",
   alternative: "Reuse the existing cache in src/util/cache.ts.",
   tradeoff: "The existing cache has no TTL support.",
