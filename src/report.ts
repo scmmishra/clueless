@@ -65,7 +65,8 @@ function renderGroup(group: CompiledGroup, number: number, findingsById: Map<str
   if (first) lines.push(`**Decision:** ${first.challengedDecision}`, "");
   lines.push("**Evidence:**", "");
   for (const finding of sources) {
-    lines.push(`- \`${finding.file}:${finding.lines.start}-${finding.lines.end}\` ${finding.evidence}`);
+    const note = finding.locationNote ? ` _(location unverified: ${finding.locationNote})_` : "";
+    lines.push(`- \`${finding.file}:${finding.lines.start}-${finding.lines.end}\`${note} ${finding.evidence}`);
   }
   lines.push("");
   if (first) lines.push(`**Consequence:** ${first.consequence}`, "");

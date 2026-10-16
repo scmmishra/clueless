@@ -47,7 +47,7 @@ Return one JSON object with a `findings` array. Return no other text.
 Each finding has these fields. Every field is required. Every string must be non-empty.
 
 - `file`: the path of the production file, relative to the repository root.
-- `lines`: the line range in `file` at the reviewed commit. `start` and `end` are positive integers. `end` is greater than or equal to `start`.
+- `lines`: the line range in `file` at the reviewed commit. Use line numbers from the file itself, not positions in `changes.diff`. Read the file to confirm the range. `start` and `end` are positive integers. `end` is greater than or equal to `start`.
 - `challengedDecision`: the implementation decision you question, in one sentence.
 - `evidence`: what you saw in the code. Do not repeat `file` and `lines`. Name other files and lines only when they add to the evidence.
 - `consequence`: what this decision costs, or what it makes harder.

@@ -21,10 +21,12 @@ export const FindingSchema = z.object({
   consequence: z.string().min(1),
   alternative: z.string().min(1),
   tradeoff: z.string().min(1),
+  // Set by Clueless when the cited range does not exist in the snapshot.
+  locationNote: z.string().min(1).optional(),
 });
 
-// What a reviewer session returns. Clueless assigns id and reviewerId afterwards.
-export const ReviewerFindingSchema = FindingSchema.omit({ id: true, reviewerId: true });
+// What a reviewer session returns. Clueless assigns id, reviewerId and locationNote afterwards.
+export const ReviewerFindingSchema = FindingSchema.omit({ id: true, reviewerId: true, locationNote: true });
 
 export const ReviewerOutputSchema = z.object({
   findings: z.array(ReviewerFindingSchema),

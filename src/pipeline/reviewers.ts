@@ -2,6 +2,7 @@ import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts
 import { loadReviewerPrompt, type ReviewerPromptSource } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
 import { describeChange, describeIntent } from "./context.ts";
+import { checkLocation } from "./locations.ts";
 import type { PreparedReview } from "./prepare.ts";
 
 export const DEFAULT_REVIEWER_CONCURRENCY = 6;
@@ -83,11 +84,13 @@ export async function runSkillReviewer(
     profile,
     readableDir: prepared.snapshot.dir,
   });
-  const findings = output.findings.map((finding, index) => ({
-    ...finding,
-    id: `${reviewer.id}-${index + 1}`,
-    reviewerId: reviewer.id,
-  }));
+  const findings = await Promise.all(
+    output.findings.map(async (reviewerFinding, index) => {
+      const finding: Finding = { ...reviewerFinding, id: `${reviewer.id}-${index + 1}`, reviewerId: reviewer.id };
+      const locationNote = await checkLocation(prepared.snapshot.dir, finding);
+      return locationNote ? { ...finding, locationNote } : finding;
+    }),
+  );
   return { reviewerId: reviewer.id, status: "completed", findings, costUsd };
 }
 
