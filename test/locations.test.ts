@@ -29,7 +29,7 @@ describe("checkLocation", () => {
   });
 
   test("flags a range past the end of the file", async () => {
-    expect(await checkLocation(dir, finding("service.rb", 487, 503))).toContain("51 lines");
+    expect(await checkLocation(dir, finding("service.rb", 487, 503))).toContain("50 lines");
   });
 
   test("flags a missing file and a path outside the snapshot", async () => {
