@@ -66,8 +66,7 @@ describe("History", () => {
     run.recordSession(session("97", "shared prompt"));
     run.recordSession(session("brooks-lint", "shared prompt"));
     run.recordSession({ ...session("a1-alternatives", "own prompt"), usage: undefined, error: "timed out after 900s" });
-    run.recordTrack({
-      trackId: "skills",
+    run.recordFindings({
       reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
       compile: {
         compiled: {
@@ -104,7 +103,7 @@ describe("History", () => {
       cost_usd: null,
       error: "timed out after 900s",
     });
-    expect(db.query("SELECT reviewer_id, track FROM findings").get()).toEqual({ reviewer_id: "97", track: "skills" });
+    expect(db.query("SELECT reviewer_id FROM findings").get()).toEqual({ reviewer_id: "97" });
     expect(db.query("SELECT source_finding_ids FROM finding_groups").get()).toEqual({
       source_finding_ids: '["97-1"]',
     });

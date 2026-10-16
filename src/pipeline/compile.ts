@@ -8,6 +8,7 @@ import {
 import type { z } from "zod";
 import type { ReviewerResult } from "./reviewers.ts";
 
+export const COMPILE_SESSION = "compile";
 const COMPILE_LIMITS: SessionLimits = { maxTurns: 5, maxBudgetUsd: 3, timeoutMs: 10 * 60_000 };
 const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
 const LEVEL_ORDER: Record<Level, number> = { problem: 0, approach: 1, code: 2 };
@@ -22,7 +23,8 @@ Write each summary as one plain sentence of at most 20 words that names the chal
 For each group, merge the source findings into one decision, one consequence and one tradeoff.
 Write evidence as a list with one bullet per distinct fact. Drop facts that repeat another bullet.
 Keep file and line references inside evidence when they support the point.
-Findings that name the same cause usually challenge the same decision. Group them and write the shared cause in cause.`;
+Findings that name the same cause usually challenge the same decision. Group them and write the shared cause in cause.
+Exception: if one finding names a consequence different in kind from the others on the same decision, keep it in its own group.`;
 
 export type CompileResult = {
   compiled: CompiledFindings;
@@ -77,21 +79,19 @@ function reconcile(compiled: z.infer<typeof CompiledFindingsSchema>, findings: r
 }
 
 export type CompileOptions = {
-  // Session name, so each track's compile shows up separately.
-  name: string;
   profile?: SessionProfile;
 };
 
 export async function compileFindings(
   results: readonly ReviewerResult[],
-  options: CompileOptions,
+  options: CompileOptions = {},
 ): Promise<CompileResult> {
   const findings = collectFindings(results);
   if (findings.length <= 1) return { compiled: ungrouped(findings) };
 
   try {
     const { output } = await runSession({
-      name: options.name,
+      name: COMPILE_SESSION,
       systemPrompt: SYSTEM_PROMPT,
       prompt: `Findings as JSON:\n${JSON.stringify(findings, null, 2)}`,
       schema: CompiledFindingsSchema,

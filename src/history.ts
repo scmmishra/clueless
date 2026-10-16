@@ -63,7 +63,6 @@ CREATE TABLE sessions (
 CREATE TABLE findings (
   run_id TEXT NOT NULL REFERENCES runs(id),
   id TEXT NOT NULL,
-  track TEXT NOT NULL,
   reviewer_id TEXT NOT NULL,
   level TEXT NOT NULL,
   data TEXT NOT NULL,
@@ -71,14 +70,13 @@ CREATE TABLE findings (
 );
 CREATE TABLE finding_groups (
   run_id TEXT NOT NULL REFERENCES runs(id),
-  track TEXT NOT NULL,
   id TEXT NOT NULL,
   level TEXT NOT NULL,
   priority TEXT NOT NULL,
   summary TEXT NOT NULL,
   source_finding_ids TEXT NOT NULL,
   data TEXT NOT NULL,
-  PRIMARY KEY (run_id, track, id)
+  PRIMARY KEY (run_id, id)
 );
 `;
 
@@ -99,8 +97,7 @@ export type RunEnd = {
   report?: string;
 };
 
-export type TrackRecord = {
-  trackId: string;
+export type FindingsRecord = {
   reviewerResults: readonly ReviewerResult[];
   compile: CompileResult;
 };
@@ -218,30 +215,28 @@ export class RunLog {
     })();
   }
 
-  recordTrack(track: TrackRecord): void {
+  recordFindings(record: FindingsRecord): void {
     const insertFinding = this.db.query(
-      `INSERT INTO findings (run_id, id, track, reviewer_id, level, data)
-       VALUES ($runId, $id, $track, $reviewerId, $level, $data)`,
+      `INSERT INTO findings (run_id, id, reviewer_id, level, data)
+       VALUES ($runId, $id, $reviewerId, $level, $data)`,
     );
     const insertGroup = this.db.query(
-      `INSERT INTO finding_groups (run_id, track, id, level, priority, summary, source_finding_ids, data)
-       VALUES ($runId, $track, $id, $level, $priority, $summary, $sourceFindingIds, $data)`,
+      `INSERT INTO finding_groups (run_id, id, level, priority, summary, source_finding_ids, data)
+       VALUES ($runId, $id, $level, $priority, $summary, $sourceFindingIds, $data)`,
     );
     this.db.transaction(() => {
-      for (const finding of collectFindings(track.reviewerResults)) {
+      for (const finding of collectFindings(record.reviewerResults)) {
         insertFinding.run({
           runId: this.id,
           id: finding.id,
-          track: track.trackId,
           reviewerId: finding.reviewerId,
           level: finding.level,
           data: JSON.stringify(finding),
         });
       }
-      for (const group of track.compile.compiled.groups) {
+      for (const group of record.compile.compiled.groups) {
         insertGroup.run({
           runId: this.id,
-          track: track.trackId,
           id: group.id,
           level: group.level,
           priority: group.priority,

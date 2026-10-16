@@ -2,14 +2,14 @@
 import { Command } from "commander";
 import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type SessionStats } from "./agent.ts";
 import { History, type RunLog } from "./history.ts";
-import { compileFindings } from "./pipeline/compile.ts";
+import { compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { inferIntent, intentFromUser } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
-import { runTrack, TRACKS, type ReviewerResult, type Track } from "./pipeline/reviewers.ts";
+import { REVIEWERS, runReviewers, type ReviewerResult } from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
 import { formatCost, plural } from "./format.ts";
-import { formatForStdout, renderReport, type TrackReport } from "./report.ts";
+import { formatForStdout, renderReport } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 
@@ -63,18 +63,17 @@ function reviewerDetail(result: ReviewerResult): string {
   return result.status === "completed" ? plural(result.findings.length, "finding") : result.error;
 }
 
-async function runTrackWithProgress(
-  track: Track,
+async function reviewWithBoard(
   prepared: PreparedReview,
   intent: IntentBrief | undefined,
   profile: SessionProfile,
   view: ProgressView,
-): Promise<TrackReport> {
+): Promise<ReviewerResult[]> {
   view.beginBoard(
-    track.title,
-    track.reviewers.map((reviewer) => ({ key: reviewer.id, label: reviewer.id })),
+    "Review",
+    REVIEWERS.map((reviewer) => ({ key: reviewer.id, label: reviewer.id })),
   );
-  const reviewerResults = await runTrack(track, prepared, {
+  const results = await runReviewers(prepared, {
     intent,
     profile,
     onStart: (reviewer) => view.start(reviewer.id, reviewer.id),
@@ -84,13 +83,19 @@ async function runTrackWithProgress(
         : view.fail(result.reviewerId, reviewerDetail(result)),
   });
   view.endBoard();
+  return results;
+}
 
-  const compileSession = `${track.id}-compile`;
-  view.start(compileSession, `${track.title} compile`);
-  const compile = await compileFindings(reviewerResults, { name: compileSession, profile });
-  if (compile.error) view.fail(compileSession, `findings left ungrouped: ${compile.error}`);
-  else view.succeed(compileSession, plural(compile.compiled.groups.length, "finding"));
-  return { track, reviewerResults, compile, compileSession };
+async function compileWithProgress(
+  reviewerResults: readonly ReviewerResult[],
+  profile: SessionProfile,
+  view: ProgressView,
+): Promise<CompileResult> {
+  view.start(COMPILE_SESSION, "Compile");
+  const compile = await compileFindings(reviewerResults, { profile });
+  if (compile.error) view.fail(COMPILE_SESSION, `findings left ungrouped: ${compile.error}`);
+  else view.succeed(COMPILE_SESSION, plural(compile.compiled.groups.length, "finding"));
+  return compile;
 }
 
 // The run being recorded, so the signal handler can mark it interrupted.
@@ -182,19 +187,14 @@ async function reviewAndReport(
       view.fail("intent", `${options.intent ? "using your description as is" : "continuing without it"}: ${intentError}`);
     }
 
-    const tracks: TrackReport[] = [];
-    for (const track of TRACKS) {
-      const trackReport = await runTrackWithProgress(track, prepared, intent, profile, view);
-      run?.recordTrack({ trackId: track.id, ...trackReport });
-      tracks.push(trackReport);
-    }
+    const reviewerResults = await reviewWithBoard(prepared, intent, profile, view);
+    const compile = await compileWithProgress(reviewerResults, profile, view);
+    run?.recordFindings({ reviewerResults, compile });
 
-    const findings = tracks.reduce((sum, track) => sum + track.compile.compiled.groups.length, 0);
-    const results = tracks.flatMap((track) => track.reviewerResults);
-    const failed = results.filter((result) => result.status === "failed").length;
+    const failed = reviewerResults.filter((result) => result.status === "failed").length;
     view.finish(
       [
-        plural(findings, "finding"),
+        plural(compile.compiled.groups.length, "finding"),
         ...(failed > 0 ? [`${plural(failed, "reviewer")} failed`] : []),
         formatCost(view.costUsd),
       ].join(" · "),
@@ -204,12 +204,13 @@ async function reviewAndReport(
       prepared,
       intent,
       intentError,
-      tracks,
+      reviewerResults,
+      compile,
       sessions: view.sessions,
       debug: options.debug,
     });
     process.stdout.write(`\n${formatForStdout(report)}`);
-    if (failed === results.length) {
+    if (failed === reviewerResults.length) {
       throw new Error("Every reviewer failed. See Limitations in the report.");
     }
     run?.finish({ status: "completed", intent, costUsd: view.costUsd, report });

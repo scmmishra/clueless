@@ -19,43 +19,25 @@ export type Reviewer = {
   blindFirst?: boolean;
 };
 
-export type Track = {
-  id: "skills" | "foundation";
-  title: string;
-  reviewers: readonly Reviewer[];
-};
+// Ordered slowest first, so the reviewers that wait for a free slot are the quick ones.
+export const REVIEWERS: readonly Reviewer[] = [
+  { id: "a1-alternatives", name: "Alternatives", prompt: { kind: "expert" }, blindFirst: true },
+  { id: "97", name: "97", prompt: { kind: "skill", entry: "skills/using-97/SKILL.md" } },
+  { id: "a2-failure-modes", name: "Failure modes", prompt: { kind: "expert" } },
+  { id: "code-modularity", name: "Reviewing Code Modularity", prompt: { kind: "skill", entry: "SKILL.md" } },
+  { id: "boring-engineering", name: "Boring Engineering", prompt: { kind: "skill", entry: "SKILL.md" } },
+  { id: "brooks-lint", name: "brooks-lint", prompt: { kind: "skill", entry: "skills/brooks-review/SKILL.md" } },
+  {
+    id: "software-design",
+    name: "Software Design Agent Skill",
+    prompt: { kind: "skill", entry: "skills/software-design/SKILL.md" },
+  },
+  { id: "code-smells", name: "AI code smells", prompt: { kind: "expert" } },
+  { id: "code-simplifier", name: "Code Simplifier", prompt: { kind: "skill", entry: "agents/code-simplifier.md" } },
+];
 
-// Ordered slowest first.
-export const SKILL_TRACK: Track = {
-  id: "skills",
-  title: "Skill review",
-  reviewers: [
-    { id: "97", name: "97", prompt: { kind: "skill", entry: "skills/using-97/SKILL.md" } },
-    { id: "code-smells", name: "AI code smells", prompt: { kind: "expert" } },
-    { id: "code-modularity", name: "Reviewing Code Modularity", prompt: { kind: "skill", entry: "SKILL.md" } },
-    { id: "boring-engineering", name: "Boring Engineering", prompt: { kind: "skill", entry: "SKILL.md" } },
-    { id: "brooks-lint", name: "brooks-lint", prompt: { kind: "skill", entry: "skills/brooks-review/SKILL.md" } },
-    {
-      id: "software-design",
-      name: "Software Design Agent Skill",
-      prompt: { kind: "skill", entry: "skills/software-design/SKILL.md" },
-    },
-    { id: "code-simplifier", name: "Code Simplifier", prompt: { kind: "skill", entry: "agents/code-simplifier.md" } },
-  ],
-};
-
-// Questions the approach. It never sees the skill track's findings.
-export const FOUNDATION_TRACK: Track = {
-  id: "foundation",
-  title: "Foundation review",
-  reviewers: [
-    { id: "a1-alternatives", name: "Alternatives", prompt: { kind: "expert" }, blindFirst: true },
-    { id: "a2-failure-modes", name: "Failure modes", prompt: { kind: "expert" } },
-  ],
-};
-
-// The tracks run one after the other to stay under rate limits.
-export const TRACKS: readonly Track[] = [SKILL_TRACK, FOUNDATION_TRACK];
+// At most this many reviewers run at once, to stay under rate limits.
+export const REVIEWER_CONCURRENCY = 7;
 
 const BlindDesignSchema = z.object({ design: z.string().min(1) });
 
@@ -63,7 +45,7 @@ export type ReviewerResult =
   | { reviewerId: string; status: "completed"; findings: Finding[] }
   | { reviewerId: string; status: "failed"; error: string };
 
-export type RunTrackOptions = {
+export type RunReviewersOptions = {
   intent?: IntentBrief;
   profile?: SessionProfile;
   onStart?: (reviewer: Reviewer) => void;
@@ -170,13 +152,12 @@ export async function runReviewer(
   return { reviewerId: reviewer.id, status: "completed", findings };
 }
 
-// Runs every reviewer in the track at once.
-export async function runTrack(
-  track: Track,
+// Runs the reviewers from one queue. A reviewer starts as soon as another finishes.
+export async function runReviewers(
   prepared: PreparedReview,
-  options: RunTrackOptions = {},
+  options: RunReviewersOptions = {},
 ): Promise<ReviewerResult[]> {
-  return mapWithConcurrency(track.reviewers, track.reviewers.length, async (reviewer) => {
+  return mapWithConcurrency(REVIEWERS, REVIEWER_CONCURRENCY, async (reviewer) => {
     options.onStart?.(reviewer);
     let result: ReviewerResult;
     try {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { TRACKS, type Reviewer } from "../src/pipeline/reviewers.ts";
+import { REVIEWERS, type Reviewer } from "../src/pipeline/reviewers.ts";
 import {
   BASE_PROMPT_PATH,
   listSkillPromptFiles,
@@ -17,11 +17,10 @@ const HEADER_PATTERN =
 // Shipped exactly as upstream ships it, so it has no header.
 const UNHEADED_FILES = new Set(["software-design/NOTICE"]);
 
-const reviewers = TRACKS.flatMap((track) => track.reviewers);
-const skills = reviewers.flatMap((reviewer) =>
+const skills = REVIEWERS.flatMap((reviewer) =>
   reviewer.prompt.kind === "skill" ? [{ id: reviewer.id, entry: reviewer.prompt.entry }] : [],
 );
-const experts = reviewers.filter((reviewer) => reviewer.prompt.kind === "expert");
+const experts = REVIEWERS.filter((reviewer) => reviewer.prompt.kind === "expert");
 
 describe("skill prompts", () => {
   test("skill directories match the skill reviewer ids", async () => {
