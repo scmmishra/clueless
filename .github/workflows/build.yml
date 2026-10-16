@@ -1,0 +1,24 @@
+name: Build
+
+on: push
+
+jobs:
+  build:
+    # The binary targets Apple Silicon, and macos-latest runs on arm64.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - run: bun install --frozen-lockfile
+
+      - run: bun run build
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: clueless-darwin-arm64
+          path: dist/clueless-darwin-arm64
+          if-no-files-found: error
