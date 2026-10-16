@@ -61,15 +61,17 @@ export const CompiledFindingsSchema = z.object({
 });
 
 export const IntentBriefSchema = z.object({
-  summary: z.string().min(1),
-  intendedBehaviour: z.array(z.string().min(1)),
+  outcome: z.string().min(1),
+  requirements: z.array(z.object({ text: z.string().min(1), source: z.enum(["stated", "inferred"]) })),
+  otherGoals: z.array(z.string().min(1)),
   assumptions: z.array(z.string().min(1)),
 });
 
 export type LineRange = z.infer<typeof LineRangeSchema>;
 export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
 export type Priority = z.infer<typeof PrioritySchema>;
-export type IntentBrief = z.infer<typeof IntentBriefSchema>;
+// userSupplied is set by Clueless when the author passed --intent.
+export type IntentBrief = z.infer<typeof IntentBriefSchema> & { userSupplied: boolean };
 export type Finding = z.infer<typeof FindingSchema>;
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 export type Level = z.infer<typeof LevelSchema>;

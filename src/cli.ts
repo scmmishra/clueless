@@ -2,7 +2,7 @@
 import { Command } from "commander";
 import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type SessionStats } from "./agent.ts";
 import { compileFindings } from "./pipeline/compile.ts";
-import { inferIntent } from "./pipeline/intent.ts";
+import { inferIntent, intentFromUser } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeSnapshot } from "./pipeline/prepare.ts";
 import { runSkillReviewers, SKILL_REVIEWERS, type ReviewerResult } from "./pipeline/reviewers.ts";
@@ -17,6 +17,8 @@ export type ReviewOptions = {
   currentBranch: string;
   baseBranch?: string;
   debug: boolean;
+  // The author's description of the change. Inferred from the branch when absent.
+  intent?: string;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -31,10 +33,13 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
     .description("Review committed changes on a branch against its base.")
     .argument("[current-branch]", "branch to review", DEFAULT_CURRENT_BRANCH)
     .argument("[base-branch]", "branch to compare against (default: the remote's default branch)")
+    .option("--intent <text>", "what the change is meant to do, such as a pull request description")
     .option("--debug", "run every session on Haiku at the lowest effort, to test the pipeline cheaply")
-    .action(async (currentBranch: string, baseBranch: string | undefined, flags: { debug?: boolean }) => {
-      await onReview({ currentBranch, baseBranch, debug: flags.debug ?? false });
-    });
+    .action(
+      async (currentBranch: string, baseBranch: string | undefined, flags: { debug?: boolean; intent?: string }) => {
+        await onReview({ currentBranch, baseBranch, debug: flags.debug ?? false, intent: flags.intent });
+      },
+    );
 
   return program;
 }
@@ -92,11 +97,12 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
     let intentError: string | undefined;
     view.start("intent", "Intent");
     try {
-      intent = await inferIntent(prepared, profile);
-      view.succeed("intent");
+      intent = await inferIntent(prepared, { userIntent: options.intent, profile });
+      view.succeed("intent", intent.userSupplied ? "from your description" : "inferred");
     } catch (error) {
       intentError = error instanceof Error ? error.message : String(error);
-      view.fail("intent", `continuing without it: ${intentError}`);
+      if (options.intent) intent = intentFromUser(options.intent);
+      view.fail("intent", `${options.intent ? "using your description as is" : "continuing without it"}: ${intentError}`);
     }
 
     view.beginBoard(

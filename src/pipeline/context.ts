@@ -28,14 +28,14 @@ export function describeChange(prepared: PreparedReview): string {
 
 export function describeIntent(intent: IntentBrief | undefined): string {
   if (!intent) return "No intent brief is available. Infer the intent from the diff and commits.";
+  const list = (title: string, items: readonly string[]) => (items.length > 0 ? ["", title, ...items.map((item) => `- ${item}`)] : []);
   return [
-    "Inferred intent of the change. It was derived from the branch, so treat it as a hypothesis:",
-    intent.summary,
-    "",
-    "Intended behaviour:",
-    ...intent.intendedBehaviour.map((item) => `- ${item}`),
-    "",
-    "Assumptions:",
-    ...intent.assumptions.map((item) => `- ${item}`),
+    intent.userSupplied
+      ? "Intent brief, based on the author's description of the change:"
+      : "Intent brief, inferred from the branch. Treat it as a hypothesis:",
+    `Outcome: ${intent.outcome}`,
+    ...list("Requirements:", intent.requirements.map((requirement) => `[${requirement.source}] ${requirement.text}`)),
+    ...list("Other goals in this branch:", intent.otherGoals),
+    ...list("Assumptions:", intent.assumptions),
   ].join("\n");
 }

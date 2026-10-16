@@ -36,7 +36,12 @@ export function renderReport(input: ReportInput): string {
     "",
     "## Assessment",
     "",
-    ...(input.intent ? [`**Intent:** ${input.intent.summary}`, ""] : []),
+    ...(input.intent
+      ? [`**Intent (${input.intent.userSupplied ? "from the author" : "inferred"}):** ${input.intent.outcome}`, ""]
+      : []),
+    ...(input.intent && input.intent.otherGoals.length > 0
+      ? [`**Other goals in this branch:** ${input.intent.otherGoals.join("; ")}`, ""]
+      : []),
     groups.length === 0
       ? "No findings. This does not prove the approach is the best one."
       : `${plural(groups.length, "finding")}. Findings are ${DELIBERATION_STATUS}: no second model has checked them yet.`,
@@ -114,7 +119,10 @@ function limitations(input: ReportInput): string[] {
   for (const result of input.reviewerResults) {
     if (result.status === "failed") items.push(`Reviewer ${result.reviewerId} failed: ${result.error}`);
   }
-  if (input.intentError) items.push(`Intent brief failed, reviewers worked without it: ${input.intentError}`);
+  if (input.intentError) {
+    const fallback = input.intent ? "reviewers used the author's description as is" : "reviewers worked without it";
+    items.push(`Intent brief failed, ${fallback}: ${input.intentError}`);
+  }
   if (input.compile.error) items.push(`Compile failed, findings are not grouped: ${input.compile.error}`);
   for (const entry of input.prepared.excludedChangedFiles) {
     items.push(`Not reviewed: ${entry.path} (${entry.reason})`);
