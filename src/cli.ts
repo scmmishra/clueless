@@ -6,7 +6,8 @@ import { inferIntent } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeSnapshot } from "./pipeline/prepare.ts";
 import { runSkillReviewers, SKILL_REVIEWERS, type ReviewerResult } from "./pipeline/reviewers.ts";
-import { formatCost, ProgressView } from "./progress.ts";
+import { ProgressView } from "./progress.ts";
+import { formatCost, plural } from "./format.ts";
 import { formatForStdout, renderReport } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
 
@@ -47,7 +48,7 @@ async function sessionProfile(debug: boolean, view: ProgressView): Promise<Sessi
 }
 
 function reviewerDetail(result: ReviewerResult): string {
-  return result.status === "completed" ? `${result.findings.length} findings` : result.error;
+  return result.status === "completed" ? plural(result.findings.length, "finding") : result.error;
 }
 
 export async function runReview(options: ReviewOptions): Promise<void> {
@@ -69,7 +70,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
     "Snapshot",
     () => prepare({ repoPath: process.cwd(), ...options }),
     (result) =>
-      `${result.refs.currentBranch} vs ${result.refs.baseBranch} · ${result.changedFiles.length} files`,
+      `${result.refs.currentBranch} vs ${result.refs.baseBranch} · ${plural(result.changedFiles.length, "file")}`,
   );
   // A signal skips the finally block below, so remove the snapshot here too.
   const onSignal = async () => {
@@ -116,18 +117,26 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
     view.start("compile", "Compile");
     const compile = await compileFindings(reviewerResults, profile);
     if (compile.error) view.fail("compile", `findings left ungrouped: ${compile.error}`);
-    else view.succeed("compile", `${compile.compiled.groups.length} findings`);
+    else view.succeed("compile", plural(compile.compiled.groups.length, "finding"));
 
     const failed = reviewerResults.filter((result) => result.status === "failed").length;
     view.finish(
       [
-        `${compile.compiled.groups.length} findings`,
-        ...(failed > 0 ? [`${failed} reviewers failed`] : []),
+        plural(compile.compiled.groups.length, "finding"),
+        ...(failed > 0 ? [`${plural(failed, "reviewer")} failed`] : []),
         formatCost(view.costUsd),
       ].join(" · "),
     );
     view.stop();
-    const report = renderReport({ prepared, intent, intentError, reviewerResults, compile, debug: options.debug });
+    const report = renderReport({
+      prepared,
+      intent,
+      intentError,
+      reviewerResults,
+      compile,
+      sessions: view.sessions,
+      debug: options.debug,
+    });
     process.stdout.write(`\n${formatForStdout(report)}`);
     if (failed === reviewerResults.length) {
       throw new Error("Every reviewer failed. See Limitations in the report.");

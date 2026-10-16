@@ -2,6 +2,8 @@ import type { CompileResult } from "./pipeline/compile.ts";
 import { collectFindings } from "./pipeline/compile.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult } from "./pipeline/reviewers.ts";
+import type { SessionStats } from "./agent.ts";
+import { formatCost, plural } from "./format.ts";
 import type { CompiledGroup, Finding, IntentBrief } from "./schema.ts";
 
 export type ReportInput = {
@@ -10,6 +12,7 @@ export type ReportInput = {
   intentError?: string;
   reviewerResults: readonly ReviewerResult[];
   compile: CompileResult;
+  sessions: readonly SessionStats[];
   debug?: boolean;
 };
 
@@ -28,7 +31,7 @@ export function renderReport(input: ReportInput): string {
     "# Clueless review",
     "",
     `Reviewed ${refs.currentBranch} (${short(refs.currentCommit)}) against ${refs.baseBranch} (merge base ${short(refs.mergeBase)}).`,
-    `${prepared.changedFiles.length} changed files, ${prepared.commits.length} commits.`,
+    `${plural(prepared.changedFiles.length, "changed file")}, ${plural(prepared.commits.length, "commit")}.`,
     ...(input.debug ? ["", DEBUG_NOTICE] : []),
     "",
     "## Assessment",
@@ -36,7 +39,7 @@ export function renderReport(input: ReportInput): string {
     ...(input.intent ? [`**Intent:** ${input.intent.summary}`, ""] : []),
     groups.length === 0
       ? "No findings. This does not prove the approach is the best one."
-      : `${groups.length} findings. Findings are ${DELIBERATION_STATUS}: no second model has checked them yet.`,
+      : `${plural(groups.length, "finding")}. Findings are ${DELIBERATION_STATUS}: no second model has checked them yet.`,
     "",
   ];
 
@@ -46,7 +49,7 @@ export function renderReport(input: ReportInput): string {
   }
 
   lines.push("## Limitations", "", ...listOrNone(limitations(input)), "");
-  lines.push("## Reviewers", "", ...reviewerResults.map(renderReviewer), "");
+  lines.push("## Sessions", "", ...renderSessions(input), "");
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
@@ -107,10 +110,23 @@ function limitations(input: ReportInput): string[] {
   return items;
 }
 
-function renderReviewer(result: ReviewerResult): string {
-  if (result.status === "failed") return `- ${result.reviewerId}: failed`;
-  const cost = result.costUsd === undefined ? "" : `, about $${result.costUsd.toFixed(2)}`;
-  return `- ${result.reviewerId}: ${result.findings.length} findings${cost}`;
+function renderSessions(input: ReportInput): string[] {
+  const costs = new Map(input.sessions.map((session) => [session.name, session.costUsd]));
+  const cost = (name: string) => {
+    const usd = costs.get(name);
+    return usd === undefined ? "" : ` · ${formatCost(usd)}`;
+  };
+  const total = input.sessions.reduce((sum, session) => sum + session.costUsd, 0);
+  return [
+    `- intent: ${input.intentError ? "failed" : "done"}${cost("intent")}`,
+    ...input.reviewerResults.map(
+      (result) =>
+        `- ${result.reviewerId}: ${result.status === "failed" ? "failed" : plural(result.findings.length, "finding")}${cost(result.reviewerId)}`,
+    ),
+    ...(costs.has("compile") ? [`- compile: ${input.compile.error ? "failed" : "done"}${cost("compile")}`] : []),
+    "",
+    `Estimated total: ${formatCost(total)}`,
+  ];
 }
 
 function short(sha: string): string {

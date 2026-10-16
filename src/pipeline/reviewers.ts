@@ -25,7 +25,7 @@ export const SKILL_REVIEWERS: readonly SkillReviewer[] = [
 ];
 
 export type ReviewerResult =
-  | { reviewerId: string; status: "completed"; findings: Finding[]; costUsd?: number }
+  | { reviewerId: string; status: "completed"; findings: Finding[] }
   | { reviewerId: string; status: "failed"; error: string };
 
 export type RunReviewersOptions = {
@@ -74,7 +74,7 @@ export async function runSkillReviewer(
   intent?: IntentBrief,
   profile?: SessionProfile,
 ): Promise<ReviewerResult> {
-  const { output, costUsd } = await runSession({
+  const { output } = await runSession({
     name: reviewer.id,
     systemPrompt: await loadReviewerPrompt(reviewer),
     prompt: reviewRequest(reviewer, prepared, intent),
@@ -91,7 +91,7 @@ export async function runSkillReviewer(
       return locationNote ? { ...finding, locationNote } : finding;
     }),
   );
-  return { reviewerId: reviewer.id, status: "completed", findings, costUsd };
+  return { reviewerId: reviewer.id, status: "completed", findings };
 }
 
 export async function runSkillReviewers(

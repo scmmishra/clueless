@@ -2,6 +2,7 @@ import { styleText } from "node:util";
 import { intro, log, outro, spinner, type SpinnerResult } from "@clack/prompts";
 import { logUpdateStderr } from "log-update";
 import type { SessionStats } from "./agent.ts";
+import { formatCost } from "./format.ts";
 
 type Style = Parameters<typeof styleText>[0];
 
@@ -14,10 +15,6 @@ export function formatDuration(ms: number): string {
   const seconds = Math.round(ms / 1000);
   if (seconds < 60) return `${seconds}s`;
   return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
-}
-
-export function formatCost(usd: number): string {
-  return `~$${usd.toFixed(2)}`;
 }
 
 type BoardStatus = "queued" | "running" | "done" | "failed";
@@ -53,6 +50,10 @@ export class ProgressView {
 
   get costUsd(): number {
     return this.totalCostUsd;
+  }
+
+  get sessions(): SessionStats[] {
+    return [...this.stats.values()];
   }
 
   title(text: string): void {
