@@ -40,7 +40,7 @@ export function renderReport(input: ReportInput): string {
       ? [`**Intent (${input.intent.userSupplied ? "from the author" : "inferred"}):** ${input.intent.outcome}`, ""]
       : []),
     ...(input.intent && input.intent.otherGoals.length > 0
-      ? [`**Other goals in this branch:** ${input.intent.otherGoals.join("; ")}`, ""]
+      ? ["**Other goals in this branch:**", "", ...input.intent.otherGoals.map((goal) => `- ${goal}`), ""]
       : []),
     groups.length === 0
       ? "No findings. This does not prove the approach is the best one."
