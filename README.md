@@ -43,22 +43,4 @@ Clueless records every review in `~/.clueless/history.sqlite`. Each run stores t
 
 ## Acknowledgements
 
-Clueless bundles pinned copies of these projects as skill reviewer prompts. See [prompts/THIRD_PARTY_NOTICES.md](prompts/THIRD_PARTY_NOTICES.md) for licenses, copyright lines, and pinned commits.
-
-- [brooks-lint](https://github.com/hyhmrright/brooks-lint) by hyhmrright. Decay risks such as change propagation and dependency disorder.
-- [Software Design Agent Skill](https://github.com/lukeramsden/software-design-agent-skill) by Luke Ramsden. A summary of John Ousterhout's *A Philosophy of Software Design*: module depth, information leakage, and layering.
-- [Boring Engineering](https://github.com/alvindemesadev/boring-engineering) by Alvin de Mesa. YAGNI, reuse, KISS, and DRY checks for overengineering.
-- [Reviewing Code Modularity](https://github.com/tyshkovskii/reviewing-code-modularity-skill) by Artur Tyshkovskii. Module boundaries, public surfaces, and coupling.
-- [97](https://github.com/oribarilan/97) by Or Bar-Ilan. Themed checklists that distill *97 Things Every Programmer Should Know* (ed. Kevlin Henney, essays under CC-BY-3.0) and other books.
-- [code-simplifier](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-simplifier) by Anthropic. Simplifying code without changing behaviour.
-
-Clueless's own prompts in `prompts/experts/` adapt techniques from the projects above and from these:
-
-- [ai-agent-skills](https://github.com/psenger/ai-agent-skills) by Philip A Senger: design critique and architecture friction.
-- [agentops](https://github.com/boshu2/agentops) by boshu2: designing from the intent alone before comparing, constructing failures, and one-way doors.
-- [continuous-claude-v3](https://github.com/parcadei/continuous-claude-v3) by parcadei: verifying a risk before flagging it.
-- [agent-skills](https://github.com/carlkibler/agent-skills) by Carl Kibler: grouping failures by shared mechanism.
-- [skills](https://github.com/mattpocock/skills) by Matt Pocock: the deletion test, seams, and designing it twice.
-- [agent-skills](https://github.com/addyosmani/agent-skills) by Addy Osmani: decision records with alternatives considered.
-- [claude-skills](https://github.com/Jeffallan/claude-skills) by Jeffallan: stating intent before review.
-- Gary Klein's pre-mortem, John Ousterhout's *A Philosophy of Software Design*, and SEI's Architecture Tradeoff Analysis Method.
+Clueless builds on other people's review skills and techniques. See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md).
