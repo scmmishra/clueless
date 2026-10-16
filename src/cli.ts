@@ -7,7 +7,7 @@ import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeSnapshot } from "./pipeline/prepare.ts";
 import { runSkillReviewers, type ReviewerResult } from "./pipeline/reviewers.ts";
 import { formatCost, ProgressView } from "./progress.ts";
-import { renderReport } from "./report.ts";
+import { formatForStdout, renderReport } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
 
 const INTERRUPTED_EXIT_CODE = 130;
@@ -122,7 +122,8 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
       ].join(" · "),
     );
     view.stop();
-    process.stdout.write(`\n${renderReport({ prepared, intent, intentError, reviewerResults, compile, debug: options.debug })}`);
+    const report = renderReport({ prepared, intent, intentError, reviewerResults, compile, debug: options.debug });
+    process.stdout.write(`\n${formatForStdout(report)}`);
     if (failed === reviewerResults.length) {
       throw new Error("Every reviewer failed. See Limitations in the report.");
     }

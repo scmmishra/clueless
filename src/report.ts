@@ -14,6 +14,8 @@ export type ReportInput = {
 };
 
 const DELIBERATION_STATUS = "not deliberated";
+// Long lines are hard to read even on wide terminals.
+const MAX_TERMINAL_COLUMNS = 100;
 const DEBUG_NOTICE = "**Debug run: Haiku at the lowest effort. Not a real review.**";
 
 export function renderReport(input: ReportInput): string {
@@ -31,7 +33,7 @@ export function renderReport(input: ReportInput): string {
     "",
     "## Assessment",
     "",
-    ...(input.intent ? [`Intent: ${input.intent.summary}`, ""] : []),
+    ...(input.intent ? [`**Intent:** ${input.intent.summary}`, ""] : []),
     groups.length === 0
       ? "No findings. This does not prove the approach is the best one."
       : `${groups.length} findings. Findings are ${DELIBERATION_STATUS}: no second model has checked them yet.`,
@@ -40,7 +42,7 @@ export function renderReport(input: ReportInput): string {
 
   if (groups.length > 0) {
     lines.push("## Findings", "");
-    groups.forEach((group, index) => lines.push(...renderGroup(group, index + 1, findingsById), ""));
+    groups.forEach((group, index) => lines.push(...renderGroup(group, index + 1, findingsById)));
   }
 
   lines.push("## Limitations", "", ...listOrNone(limitations(input)), "");
@@ -53,21 +55,37 @@ function renderGroup(group: CompiledGroup, number: number, findingsById: Map<str
   const first = sources[0];
   const reviewers = [...new Set(sources.map((finding) => finding.reviewerId))];
 
-  const lines = [`### ${number}. [${group.priority}] ${group.summary}`, "", `Raised by: ${reviewers.join(", ")}`];
-  if (first) lines.push(`Decision: ${first.challengedDecision}`);
-  lines.push("Evidence:");
+  // Markdown joins consecutive lines into one paragraph, so every field gets its own block.
+  const lines = [
+    `### ${number}. ${group.summary}`,
+    "",
+    `\`${group.priority}\` · raised by ${reviewers.join(", ")} · ${DELIBERATION_STATUS}`,
+    "",
+  ];
+  if (first) lines.push(`**Decision:** ${first.challengedDecision}`, "");
+  lines.push("**Evidence:**", "");
   for (const finding of sources) {
-    lines.push(`- ${finding.file}:${finding.lines.start}-${finding.lines.end}: ${finding.evidence}`);
+    lines.push(`- \`${finding.file}:${finding.lines.start}-${finding.lines.end}\` ${finding.evidence}`);
   }
-  if (first) lines.push(`Consequence: ${first.consequence}`);
-  lines.push(group.remedies.length > 1 ? "Alternatives:" : "Alternative:");
-  lines.push(...group.remedies.map((remedy) => `- ${remedy}`));
-  if (first) lines.push(`Tradeoff: ${first.tradeoff}`);
+  lines.push("");
+  if (first) lines.push(`**Consequence:** ${first.consequence}`, "");
+  lines.push(group.remedies.length > 1 ? "**Alternatives:**" : "**Alternative:**", "");
+  lines.push(...group.remedies.map((remedy) => `- ${remedy}`), "");
+  if (first) lines.push(`**Tradeoff:** ${first.tradeoff}`, "");
   if (group.contradictions.length > 0) {
-    lines.push("Contradictions:", ...group.contradictions.map((item) => `- ${item}`));
+    lines.push("**Contradictions:**", "", ...group.contradictions.map((item) => `- ${item}`), "");
   }
-  lines.push(`Deliberation: ${DELIBERATION_STATUS}`);
   return lines;
+}
+
+// Renders the markdown report as styled terminal text. Files and pipes get the markdown itself.
+export function formatForStdout(markdown: string): string {
+  if (!process.stdout.isTTY) return markdown;
+  return Bun.markdown.ansi(markdown, {
+    colors: !process.env.NO_COLOR,
+    hyperlinks: true,
+    columns: Math.min(process.stdout.columns || MAX_TERMINAL_COLUMNS, MAX_TERMINAL_COLUMNS),
+  });
 }
 
 function limitations(input: ReportInput): string[] {
