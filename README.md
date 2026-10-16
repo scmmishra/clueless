@@ -4,15 +4,6 @@ Clueless gives a branch a second guess. It asks whether a change takes the right
 
 Coding agents write code that works. Working code can still solve the wrong problem, use the wrong mechanism, or carry complexity nobody needs. Ordinary review accepts the change's framing, so it rarely catches this.
 
-## How it works
-
-1. Exports the branch and its merge base into read-only snapshots.
-2. States the change's intent, from the pull request or `--intent`.
-3. Runs nine independent reviewers: six published review skills, an AI code-smells reviewer, one that designs its own approach before comparing, and a failure-mode pre-mortem.
-4. Groups their findings and prints a Markdown report.
-
-Treat findings as questions, not verdicts. No second model has checked them yet.
-
 ## Install and update
 
 Needs an Apple Silicon Mac, Git, Claude Code (logged in), and the GitHub CLI (logged in, with access to this repo).
@@ -22,6 +13,15 @@ gh api repos/scmmishra/clueless/contents/install.sh -H "Accept: application/vnd.
 ```
 
 Run it again to update. It installs to `~/.local/bin` unless you set `CLUELESS_INSTALL_DIR`.
+
+## How it works
+
+1. Exports the branch and its merge base into read-only snapshots.
+2. States the change's intent, from the pull request or `--intent`.
+3. Runs nine independent reviewers: six published review skills, an AI code-smells reviewer, one that designs its own approach before comparing, and a failure-mode pre-mortem.
+4. Groups their findings and prints a Markdown report.
+
+Treat findings as questions, not verdicts. No second model has checked them yet.
 
 ## Usage
 
