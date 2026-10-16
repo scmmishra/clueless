@@ -50,6 +50,12 @@ function readOnlyPermissions(dir: string): CanUseTool {
   };
 }
 
+// Claude Code's schema validator rejects the draft 2020-12 `$schema` key that Zod emits.
+export function outputSchema(schema: z.ZodType): Record<string, unknown> {
+  const { $schema: _draft, ...jsonSchema } = z.toJSONSchema(schema);
+  return jsonSchema;
+}
+
 function resultError(result: SDKResultMessage): string {
   if (result.subtype === "success") return result.result || "the session returned an error";
   const details = result.errors.join("; ");
@@ -77,7 +83,7 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
         persistSession: false,
         maxTurns: input.limits.maxTurns,
         maxBudgetUsd: input.limits.maxBudgetUsd,
-        outputFormat: { type: "json_schema", schema: z.toJSONSchema(input.schema) },
+        outputFormat: { type: "json_schema", schema: outputSchema(input.schema) },
         abortController,
       },
     });
