@@ -144,6 +144,10 @@ function renderSessions(input: ReportInput): string[] {
         `- ${result.reviewerId}: ${result.status === "failed" ? "failed" : plural(result.findings.length, "finding")}${cost(result.reviewerId)}`,
     ),
     ...(costs.has("compile") ? [`- compile: ${input.compile.error ? "failed" : "done"}${cost("compile")}`] : []),
+    // Sessions that support a task, such as an expert's design turn.
+    ...input.sessions
+      .filter((session) => session.name.includes(":"))
+      .map((session) => `- ${session.name}${cost(session.name)}`),
     "",
     `Estimated total: ${formatCost(total)}`,
   ];

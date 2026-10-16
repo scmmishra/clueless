@@ -198,10 +198,13 @@ export class ProgressView {
   }
 
   private details(key: string, detail: string | undefined, startedAt: number | undefined): string {
-    const stats = this.stats.get(key);
+    // A task may run several sessions, named "<key>" and "<key>:<step>".
+    const stats = [...this.stats.values()].filter((entry) => entry.name === key || entry.name.startsWith(`${key}:`));
+    const turns = stats.reduce((sum, entry) => sum + entry.turns, 0);
+    const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
     return [
       detail,
-      ...(stats ? [`${stats.turns} turns`, formatCost(stats.costUsd)] : []),
+      ...(stats.length > 0 ? [`${turns} turns`, formatCost(costUsd)] : []),
       ...(startedAt ? [formatDuration(Date.now() - startedAt)] : []),
     ]
       .filter(Boolean)

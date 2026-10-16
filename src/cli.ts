@@ -4,8 +4,8 @@ import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type S
 import { compileFindings } from "./pipeline/compile.ts";
 import { inferIntent, intentFromUser } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
-import { DEFAULT_CURRENT_BRANCH, prepare, removeSnapshot } from "./pipeline/prepare.ts";
-import { runSkillReviewers, SKILL_REVIEWERS, type ReviewerResult } from "./pipeline/reviewers.ts";
+import { DEFAULT_CURRENT_BRANCH, prepare, removeSnapshots } from "./pipeline/prepare.ts";
+import { EXPERTS, runExperts, type ReviewerResult } from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
 import { formatCost, plural } from "./format.ts";
 import { formatForStdout, renderReport } from "./report.ts";
@@ -80,7 +80,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
   // A signal skips the finally block below, so remove the snapshot here too.
   const onSignal = async () => {
     view.stop();
-    await removeSnapshot(prepared.snapshot);
+    await removeSnapshots(prepared);
     process.exit(INTERRUPTED_EXIT_CODE);
   };
   process.once("SIGINT", onSignal);
@@ -106,13 +106,13 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
     }
 
     view.beginBoard(
-      "Reviewers",
-      SKILL_REVIEWERS.map((reviewer) => ({ key: reviewer.id, label: reviewer.id })),
+      "Experts",
+      EXPERTS.map((expert) => ({ key: expert.id, label: expert.id })),
     );
-    const reviewerResults = await runSkillReviewers(prepared, {
+    const reviewerResults = await runExperts(prepared, {
       intent,
       profile,
-      onStart: (reviewer) => view.start(reviewer.id, reviewer.id),
+      onStart: (expert) => view.start(expert.id, expert.id),
       onEnd: (result) =>
         result.status === "completed"
           ? view.succeed(result.reviewerId, reviewerDetail(result))
@@ -150,7 +150,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
   } finally {
     process.off("SIGINT", onSignal);
     process.off("SIGTERM", onSignal);
-    await removeSnapshot(prepared.snapshot);
+    await removeSnapshots(prepared);
   }
 }
 

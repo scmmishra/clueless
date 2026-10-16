@@ -1,39 +1,47 @@
+import { z } from "zod";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
-import { loadReviewerPrompt, type ReviewerPromptSource } from "../prompts.ts";
+import { loadExpertFile, loadExpertPrompt } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
 import { describeChange, describeIntent } from "./context.ts";
 import { checkLocation } from "./locations.ts";
 import type { PreparedReview } from "./prepare.ts";
 
-export const DEFAULT_REVIEWER_CONCURRENCY = 6;
 const REVIEWER_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
+const DESIGN_LIMITS: SessionLimits = { maxTurns: 40, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
 
-// The prompt for a reviewer lives in prompts/reviewers/<id>/. `entry` is the skill entry
-// file, relative to that directory. See src/prompts.ts.
-export type SkillReviewer = ReviewerPromptSource & {
+// The prompt for an expert lives in prompts/experts/<id>/. See src/prompts.ts.
+export type Expert = {
+  id: string;
   name: string;
+  // Designs its own approach from the intent and the base code before it sees the branch.
+  blindFirst?: boolean;
 };
 
-// Ordered slowest first, so the slow reviewers overlap with the fast ones under the concurrency limit.
-export const SKILL_REVIEWERS: readonly SkillReviewer[] = [
-  { id: "97", name: "97", entry: "skills/using-97/SKILL.md" },
-  { id: "code-modularity", name: "Reviewing Code Modularity", entry: "SKILL.md" },
-  { id: "boring-engineering", name: "Boring Engineering", entry: "SKILL.md" },
-  { id: "brooks-lint", name: "brooks-lint", entry: "skills/brooks-review/SKILL.md" },
-  { id: "software-design", name: "Software Design Agent Skill", entry: "skills/software-design/SKILL.md" },
-  { id: "code-simplifier", name: "Code Simplifier", entry: "agents/code-simplifier.md" },
+// A1 runs two sessions in a row, so it goes first.
+export const EXPERTS: readonly Expert[] = [
+  { id: "a1-alternatives", name: "Alternatives", blindFirst: true },
+  { id: "a2-failure-modes", name: "Failure modes" },
+  { id: "c1-defensiveness", name: "Defensiveness" },
+  { id: "c2-yagni", name: "YAGNI" },
+  { id: "c3-abstractions", name: "Abstractions" },
+  { id: "c4-reuse", name: "Reuse" },
+  { id: "c5-cohesion", name: "Cohesion and elegance" },
 ];
+
+export const DEFAULT_REVIEWER_CONCURRENCY = EXPERTS.length;
+
+const BlindDesignSchema = z.object({ design: z.string().min(1) });
 
 export type ReviewerResult =
   | { reviewerId: string; status: "completed"; findings: Finding[] }
   | { reviewerId: string; status: "failed"; error: string };
 
 export type RunReviewersOptions = {
-  reviewers?: readonly SkillReviewer[];
+  experts?: readonly Expert[];
   intent?: IntentBrief;
   profile?: SessionProfile;
   concurrency?: number;
-  onStart?: (reviewer: SkillReviewer) => void;
+  onStart?: (expert: Expert) => void;
   onEnd?: (result: ReviewerResult) => void;
 };
 
@@ -57,27 +65,57 @@ export async function mapWithConcurrency<T, R>(
   return results;
 }
 
-function reviewRequest(reviewer: SkillReviewer, prepared: PreparedReview, intent?: IntentBrief): string {
-  return [
-    `You are the ${reviewer.name} reviewer for Clueless. Review the change below using the guidance in your instructions.`,
-    "Question whether the implementation takes the right approach. Explore the snapshot to find existing code the change could reuse.",
-    "",
-    describeChange(prepared),
-    "",
-    describeIntent(intent),
-  ].join("\n");
+// Turn 1 of a blind-first expert. It reads only the base snapshot, so the branch cannot shape the design.
+async function designBlind(
+  expert: Expert,
+  prepared: PreparedReview,
+  intent: IntentBrief | undefined,
+  profile?: SessionProfile,
+): Promise<string> {
+  if (!intent) throw new Error("needs an intent brief to design before it sees the branch");
+  const { output } = await runSession({
+    name: `${expert.id}:design`,
+    systemPrompt: await loadExpertPrompt(expert.id, { withContract: false }),
+    prompt: [
+      await loadExpertFile(expert.id, "turn-1.md"),
+      "",
+      "Your working directory is the base code before the change. The branch and its diff are not available in this turn.",
+      "Return your design in the design field.",
+      "",
+      describeIntent(intent),
+    ].join("\n"),
+    schema: BlindDesignSchema,
+    effort: "high",
+    limits: DESIGN_LIMITS,
+    profile,
+    readableDir: prepared.baseSnapshot.dir,
+  });
+  return output.design;
 }
 
-export async function runSkillReviewer(
-  reviewer: SkillReviewer,
+async function reviewRequest(
+  expert: Expert,
+  prepared: PreparedReview,
+  intent: IntentBrief | undefined,
+  design: string | undefined,
+): Promise<string> {
+  const opening = design
+    ? [await loadExpertFile(expert.id, "turn-2.md"), "", "## Your turn 1 design", "", design, ""]
+    : [`Review the change below as the ${expert.name} expert.`, ""];
+  return [...opening, describeChange(prepared), "", describeIntent(intent)].join("\n");
+}
+
+export async function runExpert(
+  expert: Expert,
   prepared: PreparedReview,
   intent?: IntentBrief,
   profile?: SessionProfile,
 ): Promise<ReviewerResult> {
+  const design = expert.blindFirst ? await designBlind(expert, prepared, intent, profile) : undefined;
   const { output } = await runSession({
-    name: reviewer.id,
-    systemPrompt: await loadReviewerPrompt(reviewer),
-    prompt: reviewRequest(reviewer, prepared, intent),
+    name: expert.id,
+    systemPrompt: await loadExpertPrompt(expert.id, { withContract: true }),
+    prompt: await reviewRequest(expert, prepared, intent, design),
     schema: ReviewerOutputSchema,
     effort: "high",
     limits: REVIEWER_LIMITS,
@@ -85,29 +123,29 @@ export async function runSkillReviewer(
     readableDir: prepared.snapshot.dir,
   });
   const findings = await Promise.all(
-    output.findings.map(async (reviewerFinding, index) => {
-      const finding: Finding = { ...reviewerFinding, id: `${reviewer.id}-${index + 1}`, reviewerId: reviewer.id };
+    output.findings.map(async (expertFinding, index) => {
+      const finding: Finding = { ...expertFinding, id: `${expert.id}-${index + 1}`, reviewerId: expert.id };
       const locationNote = await checkLocation(prepared.snapshot.dir, finding);
       return locationNote ? { ...finding, locationNote } : finding;
     }),
   );
-  return { reviewerId: reviewer.id, status: "completed", findings };
+  return { reviewerId: expert.id, status: "completed", findings };
 }
 
-export async function runSkillReviewers(
+export async function runExperts(
   prepared: PreparedReview,
   options: RunReviewersOptions = {},
 ): Promise<ReviewerResult[]> {
-  const reviewers = options.reviewers ?? SKILL_REVIEWERS;
+  const experts = options.experts ?? EXPERTS;
   const concurrency = options.concurrency ?? DEFAULT_REVIEWER_CONCURRENCY;
-  return mapWithConcurrency(reviewers, concurrency, async (reviewer) => {
-    options.onStart?.(reviewer);
+  return mapWithConcurrency(experts, concurrency, async (expert) => {
+    options.onStart?.(expert);
     let result: ReviewerResult;
     try {
-      result = await runSkillReviewer(reviewer, prepared, options.intent, options.profile);
+      result = await runExpert(expert, prepared, options.intent, options.profile);
     } catch (error) {
       result = {
-        reviewerId: reviewer.id,
+        reviewerId: expert.id,
         status: "failed",
         error: error instanceof Error ? error.message : String(error),
       };

@@ -57,6 +57,8 @@ export type PreparedReview = {
   repoPath: string;
   refs: ResolvedRefs;
   snapshot: Snapshot;
+  // The merge base, filtered the same way. A1 designs from it before it sees the branch.
+  baseSnapshot: Snapshot;
   changedFiles: ChangedFile[];
   excludedChangedFiles: ExcludedPath[];
   commits: Commit[];
@@ -261,7 +263,9 @@ export async function prepare(input: PrepareInput): Promise<PreparedReview> {
   const repoPath = await findRepoRoot(input.repoPath);
   const refs = await resolveRefs({ ...input, repoPath });
   const snapshot = await exportSnapshot(repoPath, refs.currentCommit);
+  let baseSnapshot: Snapshot | undefined;
   try {
+    baseSnapshot = await exportSnapshot(repoPath, refs.mergeBase);
     const excludedInSnapshot = new Map(snapshot.excludedPaths.map((entry) => [entry.path, entry]));
     const changedFiles: ChangedFile[] = [];
     const excludedChangedFiles: ExcludedPath[] = [];
@@ -276,12 +280,18 @@ export async function prepare(input: PrepareInput): Promise<PreparedReview> {
       repoPath,
       refs,
       snapshot,
+      baseSnapshot,
       changedFiles,
       excludedChangedFiles,
       commits: await listCommits(repoPath, refs),
     };
   } catch (error) {
     await removeSnapshot(snapshot);
+    if (baseSnapshot) await removeSnapshot(baseSnapshot);
     throw error;
   }
+}
+
+export async function removeSnapshots(prepared: PreparedReview): Promise<void> {
+  await Promise.all([removeSnapshot(prepared.snapshot), removeSnapshot(prepared.baseSnapshot)]);
 }
