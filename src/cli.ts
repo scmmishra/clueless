@@ -4,7 +4,7 @@ import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type S
 import { compileFindings } from "./pipeline/compile.ts";
 import { inferIntent, intentFromUser } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
-import { DEFAULT_CURRENT_BRANCH, prepare, removeSnapshots } from "./pipeline/prepare.ts";
+import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
 import { EXPERTS, runExperts, type ReviewerResult } from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
 import { formatCost, plural } from "./format.ts";
@@ -12,6 +12,8 @@ import { formatForStdout, renderReport } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
 
 const INTERRUPTED_EXIT_CODE = 130;
+// SIGHUP arrives when the terminal closes.
+const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 
 export type ReviewOptions = {
   currentBranch: string;
@@ -58,9 +60,18 @@ function reviewerDetail(result: ReviewerResult): string {
 
 export async function runReview(options: ReviewOptions): Promise<void> {
   const view = new ProgressView();
+  // A signal skips finally blocks, so remove snapshots here before exiting.
+  // Registered before Prepare, so an interrupt during the export also cleans up.
+  const onSignal = () => {
+    view.stop();
+    removeActiveSnapshotsSync();
+    process.exit(INTERRUPTED_EXIT_CODE);
+  };
+  for (const signal of EXIT_SIGNALS) process.once(signal, onSignal);
   try {
     await reviewWithProgress(options, view);
   } finally {
+    for (const signal of EXIT_SIGNALS) process.off(signal, onSignal);
     view.stop();
   }
 }
@@ -77,14 +88,6 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
     (result) =>
       `${result.refs.currentBranch} vs ${result.refs.baseBranch} · ${plural(result.changedFiles.length, "file")}`,
   );
-  // A signal skips the finally block below, so remove the snapshot here too.
-  const onSignal = async () => {
-    view.stop();
-    await removeSnapshots(prepared);
-    process.exit(INTERRUPTED_EXIT_CODE);
-  };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
   try {
     if (prepared.changedFiles.length === 0) {
       const { currentBranch, baseBranch } = prepared.refs;
@@ -148,8 +151,6 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
       throw new Error("Every reviewer failed. See Limitations in the report.");
     }
   } finally {
-    process.off("SIGINT", onSignal);
-    process.off("SIGTERM", onSignal);
     await removeSnapshots(prepared);
   }
 }

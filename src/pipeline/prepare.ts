@@ -1,3 +1,4 @@
+import { rmSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -162,9 +163,18 @@ async function extractArchive(repoPath: string, commit: string, dir: string): Pr
   }
 }
 
+// Snapshots that exist on disk, so a signal handler can remove them before the process exits.
+const activeSnapshotDirs = new Set<string>();
+
+export function removeActiveSnapshotsSync(): void {
+  for (const dir of activeSnapshotDirs) rmSync(dir, { recursive: true, force: true });
+  activeSnapshotDirs.clear();
+}
+
 // Exports the commit outside the working tree, then removes files reviewers must not read.
 export async function exportSnapshot(repoPath: string, commit: string): Promise<Snapshot> {
   const dir = await mkdtemp(join(tmpdir(), SNAPSHOT_DIR_PREFIX));
+  activeSnapshotDirs.add(dir);
   try {
     await extractArchive(repoPath, commit, dir);
     const excludedPaths: ExcludedPath[] = [];
@@ -181,6 +191,7 @@ export async function exportSnapshot(repoPath: string, commit: string): Promise<
     return { dir, commit, excludedPaths };
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
+    activeSnapshotDirs.delete(dir);
     throw error;
   }
 }
@@ -191,6 +202,7 @@ export async function removeSnapshot(snapshot: Snapshot): Promise<void> {
     return;
   }
   await rm(snapshot.dir, { recursive: true, force: true });
+  activeSnapshotDirs.delete(snapshot.dir);
 }
 
 const STATUS_CODES: Record<string, ChangeStatus> = {
