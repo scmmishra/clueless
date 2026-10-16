@@ -70,8 +70,10 @@ export const IntentBriefSchema = z.object({
 export type LineRange = z.infer<typeof LineRangeSchema>;
 export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
 export type Priority = z.infer<typeof PrioritySchema>;
-// userSupplied is set by Clueless when the author passed --intent.
-export type IntentBrief = z.infer<typeof IntentBriefSchema> & { userSupplied: boolean };
+// The pull request an intent brief's description came from.
+export type PullRequestRef = { number: number; url: string; headCommit: string };
+// Set by Clueless: userSupplied when the author described the change, pullRequest when that description is the PR's.
+export type IntentBrief = z.infer<typeof IntentBriefSchema> & { userSupplied: boolean; pullRequest?: PullRequestRef };
 export type Finding = z.infer<typeof FindingSchema>;
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 export type Level = z.infer<typeof LevelSchema>;

@@ -37,7 +37,7 @@ export function renderReport(input: ReportInput): string {
     "## Assessment",
     "",
     ...(input.intent
-      ? [`**Intent (${input.intent.userSupplied ? "from the author" : "inferred"}):** ${input.intent.outcome}`, ""]
+      ? [`**Intent (${intentSource(input.intent)}):** ${input.intent.outcome}`, ""]
       : []),
     ...(input.intent && input.intent.otherGoals.length > 0
       ? ["**Other goals in this branch:**", "", ...input.intent.otherGoals.map((goal) => `- ${goal}`), ""]
@@ -56,6 +56,11 @@ export function renderReport(input: ReportInput): string {
   lines.push("## Limitations", "", ...listOrNone(limitations(input)), "");
   lines.push("## Sessions", "", ...renderSessions(input), "");
   return `${lines.join("\n").trimEnd()}\n`;
+}
+
+function intentSource(intent: IntentBrief): string {
+  if (intent.pullRequest) return `from PR #${intent.pullRequest.number}`;
+  return intent.userSupplied ? "from the author" : "inferred";
 }
 
 function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {
@@ -120,6 +125,10 @@ function limitations(input: ReportInput): string[] {
     if (result.status === "failed") items.push(`Reviewer ${result.reviewerId} failed: ${result.error}`);
   }
   if (input.compile.error) items.push(`Compile failed, findings are not grouped: ${input.compile.error}`);
+  const pr = input.intent?.pullRequest;
+  if (pr && pr.headCommit !== input.prepared.refs.currentCommit) {
+    items.push(`PR #${pr.number}'s head is ${short(pr.headCommit)}, not the reviewed commit. Its description may be out of date.`);
+  }
   if (input.intentError) {
     const fallback = input.intent ? "reviewers used the author's description as is" : "reviewers worked without it";
     items.push(`Intent brief failed, ${fallback}: ${input.intentError}`);

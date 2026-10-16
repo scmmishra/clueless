@@ -1,7 +1,8 @@
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
-import { IntentBriefSchema, type IntentBrief } from "../schema.ts";
+import { IntentBriefSchema, type IntentBrief, type PullRequestRef } from "../schema.ts";
 import { describeChange } from "./context.ts";
 import type { PreparedReview } from "./prepare.ts";
+import type { PullRequest } from "./pull-request.ts";
 
 const INTENT_LIMITS: SessionLimits = { maxTurns: 30, maxBudgetUsd: 3, timeoutMs: 10 * 60_000 };
 
@@ -15,19 +16,41 @@ Tests that existed on the base branch are stronger evidence of required behaviou
 If the branch mixes separate goals, put the main goal in outcome and list the others in otherGoals.
 List any fact you assumed in assumptions.`;
 
+// The author's own description of the change, from --intent or the branch's pull request.
+export type AuthorDescription = {
+  text: string;
+  // Set when the text is the pull request's title and body.
+  pullRequest?: PullRequest;
+};
+
 export type IntentOptions = {
-  // The author's own description of the change, such as a pull request description.
-  userIntent?: string;
+  description?: AuthorDescription;
   profile?: SessionProfile;
 };
 
-function intentRequest(prepared: PreparedReview, userIntent?: string): string {
+export function descriptionFromPullRequest(pullRequest: PullRequest): AuthorDescription {
+  return { text: [pullRequest.title, pullRequest.body.trim()].filter(Boolean).join("\n\n"), pullRequest };
+}
+
+function pullRequestRef(description: AuthorDescription | undefined): PullRequestRef | undefined {
+  const pr = description?.pullRequest;
+  return pr && { number: pr.number, url: pr.url, headCommit: pr.headRefOid };
+}
+
+function intentRequest(prepared: PreparedReview, description?: AuthorDescription): string {
   const change = describeChange(prepared);
-  if (!userIntent) return change;
+  if (!description) return change;
+  const pr = description.pullRequest;
+  const source = pr ? `in pull request #${pr.number}` : "as follows";
+  const stale =
+    pr && pr.headRefOid !== prepared.refs.currentCommit
+      ? [`The pull request's head is ${pr.headRefOid}, not the reviewed commit. The description may describe an older version.`]
+      : [];
   return [
-    "The author describes the change as follows. Requirements from this description are stated.",
+    `The author describes the change ${source}. Requirements from this description are stated.`,
+    ...stale,
     "<author_description>",
-    userIntent,
+    description.text,
     "</author_description>",
     "",
     change,
@@ -38,17 +61,26 @@ export async function inferIntent(prepared: PreparedReview, options: IntentOptio
   const { output } = await runSession({
     name: "intent",
     systemPrompt: SYSTEM_PROMPT,
-    prompt: intentRequest(prepared, options.userIntent),
+    prompt: intentRequest(prepared, options.description),
     schema: IntentBriefSchema,
     effort: "medium",
     limits: INTENT_LIMITS,
     profile: options.profile,
     readableDir: prepared.snapshot.dir,
   });
-  return { ...output, userSupplied: Boolean(options.userIntent) };
+  const pullRequest = pullRequestRef(options.description);
+  return { ...output, userSupplied: Boolean(options.description), ...(pullRequest ? { pullRequest } : {}) };
 }
 
 // Used when the intent session fails but the author described the change.
-export function intentFromUser(userIntent: string): IntentBrief {
-  return { outcome: userIntent, requirements: [], otherGoals: [], assumptions: [], userSupplied: true };
+export function intentFromAuthor(description: AuthorDescription): IntentBrief {
+  const pullRequest = pullRequestRef(description);
+  return {
+    outcome: description.text,
+    requirements: [],
+    otherGoals: [],
+    assumptions: [],
+    userSupplied: true,
+    ...(pullRequest ? { pullRequest } : {}),
+  };
 }

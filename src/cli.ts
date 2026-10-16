@@ -3,8 +3,14 @@ import { Command } from "commander";
 import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type SessionStats } from "./agent.ts";
 import { History, type RunLog } from "./history.ts";
 import { compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
-import { inferIntent, intentFromUser } from "./pipeline/intent.ts";
+import {
+  descriptionFromPullRequest,
+  inferIntent,
+  intentFromAuthor,
+  type AuthorDescription,
+} from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
+import { findPullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
 import { REVIEWERS, runReviewers, type ReviewerResult } from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
@@ -37,7 +43,7 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
     .description("Review committed changes on a branch against its base.")
     .argument("[current-branch]", "branch to review", DEFAULT_CURRENT_BRANCH)
     .argument("[base-branch]", "branch to compare against (default: the remote's default branch)")
-    .option("--intent <text>", "what the change is meant to do, such as a pull request description")
+    .option("--intent <text>", "what the change is meant to do (default: the branch's pull request title and body)")
     .option("--debug", "run every session on Haiku at the lowest effort, to test the pipeline cheaply")
     .action(
       async (currentBranch: string, baseBranch: string | undefined, flags: { debug?: boolean; intent?: string }) => {
@@ -57,6 +63,11 @@ async function sessionProfile(
   const effort = await lowestEffort(HAIKU_MODEL);
   view.note(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}. Not a real review.`);
   return { model: HAIKU_MODEL, effort, onSessionEnd };
+}
+
+function intentDetail(intent: IntentBrief): string {
+  if (intent.pullRequest) return `from PR #${intent.pullRequest.number}`;
+  return intent.userSupplied ? "from your description" : "inferred";
 }
 
 function reviewerDetail(result: ReviewerResult): string {
@@ -96,6 +107,25 @@ async function compileWithProgress(
   if (compile.error) view.fail(COMPILE_SESSION, `findings left ungrouped: ${compile.error}`);
   else view.succeed(COMPILE_SESSION, plural(compile.compiled.groups.length, "finding"));
   return compile;
+}
+
+// --intent wins. Without it, the branch's pull request is the author's description.
+async function authorDescription(
+  prepared: PreparedReview,
+  options: ReviewOptions,
+  view: ProgressView,
+): Promise<AuthorDescription | undefined> {
+  if (options.intent) return { text: options.intent };
+  view.start("pull-request", "Pull request");
+  const lookup = await findPullRequest(prepared);
+  if (!lookup.pullRequest) {
+    view.succeed("pull-request", `none used: ${lookup.reason}`);
+    return undefined;
+  }
+  const pr = lookup.pullRequest;
+  const stale = pr.headRefOid === prepared.refs.currentCommit ? [] : ["head differs from the reviewed commit"];
+  view.succeed("pull-request", [`#${pr.number} ${pr.state.toLowerCase()}`, ...stale].join(" · "));
+  return descriptionFromPullRequest(pr);
 }
 
 // The run being recorded, so the signal handler can mark it interrupted.
@@ -177,14 +207,15 @@ async function reviewAndReport(
   let report: string | undefined;
   try {
     let intentError: string | undefined;
+    const description = await authorDescription(prepared, options, view);
     view.start("intent", "Intent");
     try {
-      intent = await inferIntent(prepared, { userIntent: options.intent, profile });
-      view.succeed("intent", intent.userSupplied ? "from your description" : "inferred");
+      intent = await inferIntent(prepared, { description, profile });
+      view.succeed("intent", intentDetail(intent));
     } catch (error) {
       intentError = error instanceof Error ? error.message : String(error);
-      if (options.intent) intent = intentFromUser(options.intent);
-      view.fail("intent", `${options.intent ? "using your description as is" : "continuing without it"}: ${intentError}`);
+      if (description) intent = intentFromAuthor(description);
+      view.fail("intent", `${description ? "using the description as is" : "continuing without it"}: ${intentError}`);
     }
 
     const reviewerResults = await reviewWithBoard(prepared, intent, profile, view);
