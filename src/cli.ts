@@ -5,11 +5,12 @@ import { compileFindings } from "./pipeline/compile.ts";
 import { inferIntent, intentFromUser } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
-import { EXPERTS, runExperts, type ReviewerResult } from "./pipeline/reviewers.ts";
+import { runTrack, TRACKS, type ReviewerResult, type Track } from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
 import { formatCost, plural } from "./format.ts";
-import { formatForStdout, renderReport } from "./report.ts";
+import { formatForStdout, renderReport, type TrackReport } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
+import type { PreparedReview } from "./pipeline/prepare.ts";
 
 const INTERRUPTED_EXIT_CODE = 130;
 // SIGHUP arrives when the terminal closes.
@@ -56,6 +57,36 @@ async function sessionProfile(debug: boolean, view: ProgressView): Promise<Sessi
 
 function reviewerDetail(result: ReviewerResult): string {
   return result.status === "completed" ? plural(result.findings.length, "finding") : result.error;
+}
+
+async function runTrackWithProgress(
+  track: Track,
+  prepared: PreparedReview,
+  intent: IntentBrief | undefined,
+  profile: SessionProfile,
+  view: ProgressView,
+): Promise<TrackReport> {
+  view.beginBoard(
+    track.title,
+    track.reviewers.map((reviewer) => ({ key: reviewer.id, label: reviewer.id })),
+  );
+  const reviewerResults = await runTrack(track, prepared, {
+    intent,
+    profile,
+    onStart: (reviewer) => view.start(reviewer.id, reviewer.id),
+    onEnd: (result) =>
+      result.status === "completed"
+        ? view.succeed(result.reviewerId, reviewerDetail(result))
+        : view.fail(result.reviewerId, reviewerDetail(result)),
+  });
+  view.endBoard();
+
+  const compileSession = `${track.id}-compile`;
+  view.start(compileSession, `${track.title} compile`);
+  const compile = await compileFindings(reviewerResults, { name: compileSession, profile });
+  if (compile.error) view.fail(compileSession, `findings left ungrouped: ${compile.error}`);
+  else view.succeed(compileSession, plural(compile.compiled.groups.length, "finding"));
+  return { track, reviewerResults, compile, compileSession };
 }
 
 export async function runReview(options: ReviewOptions): Promise<void> {
@@ -108,30 +139,15 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
       view.fail("intent", `${options.intent ? "using your description as is" : "continuing without it"}: ${intentError}`);
     }
 
-    view.beginBoard(
-      "Experts",
-      EXPERTS.map((expert) => ({ key: expert.id, label: expert.id })),
-    );
-    const reviewerResults = await runExperts(prepared, {
-      intent,
-      profile,
-      onStart: (expert) => view.start(expert.id, expert.id),
-      onEnd: (result) =>
-        result.status === "completed"
-          ? view.succeed(result.reviewerId, reviewerDetail(result))
-          : view.fail(result.reviewerId, reviewerDetail(result)),
-    });
-    view.endBoard();
+    const tracks: TrackReport[] = [];
+    for (const track of TRACKS) tracks.push(await runTrackWithProgress(track, prepared, intent, profile, view));
 
-    view.start("compile", "Compile");
-    const compile = await compileFindings(reviewerResults, profile);
-    if (compile.error) view.fail("compile", `findings left ungrouped: ${compile.error}`);
-    else view.succeed("compile", plural(compile.compiled.groups.length, "finding"));
-
-    const failed = reviewerResults.filter((result) => result.status === "failed").length;
+    const findings = tracks.reduce((sum, track) => sum + track.compile.compiled.groups.length, 0);
+    const results = tracks.flatMap((track) => track.reviewerResults);
+    const failed = results.filter((result) => result.status === "failed").length;
     view.finish(
       [
-        plural(compile.compiled.groups.length, "finding"),
+        plural(findings, "finding"),
         ...(failed > 0 ? [`${plural(failed, "reviewer")} failed`] : []),
         formatCost(view.costUsd),
       ].join(" · "),
@@ -141,13 +157,12 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
       prepared,
       intent,
       intentError,
-      reviewerResults,
-      compile,
+      tracks,
       sessions: view.sessions,
       debug: options.debug,
     });
     process.stdout.write(`\n${formatForStdout(report)}`);
-    if (failed === reviewerResults.length) {
+    if (failed === results.length) {
       throw new Error("Every reviewer failed. See Limitations in the report.");
     }
   } finally {

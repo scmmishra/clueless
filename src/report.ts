@@ -1,17 +1,24 @@
 import type { CompileResult } from "./pipeline/compile.ts";
 import { collectFindings } from "./pipeline/compile.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
-import type { ReviewerResult } from "./pipeline/reviewers.ts";
+import type { ReviewerResult, Track } from "./pipeline/reviewers.ts";
 import type { SessionStats } from "./agent.ts";
 import { formatCost, plural } from "./format.ts";
 import type { CompiledGroup, Finding, IntentBrief } from "./schema.ts";
+
+export type TrackReport = {
+  track: Track;
+  reviewerResults: readonly ReviewerResult[];
+  compile: CompileResult;
+  // Name of the track's compile session.
+  compileSession: string;
+};
 
 export type ReportInput = {
   prepared: PreparedReview;
   intent?: IntentBrief;
   intentError?: string;
-  reviewerResults: readonly ReviewerResult[];
-  compile: CompileResult;
+  tracks: readonly TrackReport[];
   sessions: readonly SessionStats[];
   debug?: boolean;
 };
@@ -22,10 +29,12 @@ const MAX_TERMINAL_COLUMNS = 100;
 const DEBUG_NOTICE = "**Debug run: Haiku at the lowest effort. Not a real review.**";
 
 export function renderReport(input: ReportInput): string {
-  const { prepared, reviewerResults, compile } = input;
+  const { prepared } = input;
   const { refs } = prepared;
-  const findingsById = new Map(collectFindings(reviewerResults).map((finding) => [finding.id, finding]));
-  const groups = compile.compiled.groups;
+  const findingsById = new Map(
+    input.tracks.flatMap((track) => collectFindings(track.reviewerResults)).map((finding) => [finding.id, finding]),
+  );
+  const total = input.tracks.reduce((sum, track) => sum + track.compile.compiled.groups.length, 0);
 
   const lines = [
     "# Clueless review",
@@ -42,16 +51,22 @@ export function renderReport(input: ReportInput): string {
     ...(input.intent && input.intent.otherGoals.length > 0
       ? ["**Other goals in this branch:**", "", ...input.intent.otherGoals.map((goal) => `- ${goal}`), ""]
       : []),
-    groups.length === 0
+    ...input.tracks.map((track) => `- ${track.track.title}: ${plural(track.compile.compiled.groups.length, "finding")}`),
+    "",
+    total === 0
       ? "No findings. This does not prove the approach is the best one."
-      : `${plural(groups.length, "finding")}. Findings are ${DELIBERATION_STATUS}: no second model has checked them yet.`,
+      : `Findings are ${DELIBERATION_STATUS}: no second model has checked them yet.`,
     "",
   ];
 
-  if (groups.length > 0) {
-    lines.push("## Findings", "");
-    groups.forEach((group, index) => lines.push(...renderGroup(group, index + 1, findingsById)));
-  }
+  // Numbering continues across tracks, so each finding has one number in the report.
+  let number = 0;
+  input.tracks.forEach((track, index) => {
+    lines.push(`## Track ${index + 1}: ${track.track.title}`, "");
+    const groups = track.compile.compiled.groups;
+    if (groups.length === 0) lines.push("No findings.", "");
+    for (const group of groups) lines.push(...renderGroup(group, ++number, findingsById));
+  });
 
   lines.push("## Limitations", "", ...listOrNone(limitations(input)), "");
   lines.push("## Sessions", "", ...renderSessions(input), "");
@@ -116,14 +131,18 @@ export function formatForStdout(markdown: string): string {
 
 function limitations(input: ReportInput): string[] {
   const items: string[] = [];
-  for (const result of input.reviewerResults) {
-    if (result.status === "failed") items.push(`Reviewer ${result.reviewerId} failed: ${result.error}`);
+  for (const track of input.tracks) {
+    for (const result of track.reviewerResults) {
+      if (result.status === "failed") items.push(`Reviewer ${result.reviewerId} failed: ${result.error}`);
+    }
+    if (track.compile.error) {
+      items.push(`${track.track.title} compile failed, findings are not grouped: ${track.compile.error}`);
+    }
   }
   if (input.intentError) {
     const fallback = input.intent ? "reviewers used the author's description as is" : "reviewers worked without it";
     items.push(`Intent brief failed, ${fallback}: ${input.intentError}`);
   }
-  if (input.compile.error) items.push(`Compile failed, findings are not grouped: ${input.compile.error}`);
   for (const entry of input.prepared.excludedChangedFiles) {
     items.push(`Not reviewed: ${entry.path} (${entry.reason})`);
   }
@@ -137,13 +156,18 @@ function renderSessions(input: ReportInput): string[] {
     return usd === undefined ? "" : ` · ${formatCost(usd)}`;
   };
   const total = input.sessions.reduce((sum, session) => sum + session.costUsd, 0);
-  return [
-    `- intent: ${input.intentError ? "failed" : "done"}${cost("intent")}`,
-    ...input.reviewerResults.map(
+  const trackLines = input.tracks.flatMap((track) => [
+    ...track.reviewerResults.map(
       (result) =>
         `- ${result.reviewerId}: ${result.status === "failed" ? "failed" : plural(result.findings.length, "finding")}${cost(result.reviewerId)}`,
     ),
-    ...(costs.has("compile") ? [`- compile: ${input.compile.error ? "failed" : "done"}${cost("compile")}`] : []),
+    ...(costs.has(track.compileSession)
+      ? [`- ${track.compileSession}: ${track.compile.error ? "failed" : "done"}${cost(track.compileSession)}`]
+      : []),
+  ]);
+  return [
+    `- intent: ${input.intentError ? "failed" : "done"}${cost("intent")}`,
+    ...trackLines,
     // Sessions that support a task, such as an expert's design turn.
     ...input.sessions
       .filter((session) => session.name.includes(":"))

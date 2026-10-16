@@ -76,22 +76,28 @@ function reconcile(compiled: z.infer<typeof CompiledFindingsSchema>, findings: r
   };
 }
 
+export type CompileOptions = {
+  // Session name, so each track's compile shows up separately.
+  name: string;
+  profile?: SessionProfile;
+};
+
 export async function compileFindings(
   results: readonly ReviewerResult[],
-  profile?: SessionProfile,
+  options: CompileOptions,
 ): Promise<CompileResult> {
   const findings = collectFindings(results);
   if (findings.length <= 1) return { compiled: ungrouped(findings) };
 
   try {
     const { output } = await runSession({
-      name: "compile",
+      name: options.name,
       systemPrompt: SYSTEM_PROMPT,
       prompt: `Findings as JSON:\n${JSON.stringify(findings, null, 2)}`,
       schema: CompiledFindingsSchema,
       effort: "high",
       limits: COMPILE_LIMITS,
-      profile,
+      profile: options.profile,
     });
     return { compiled: reconcile(output, findings) };
   } catch (error) {

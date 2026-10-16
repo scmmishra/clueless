@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
-import { loadExpertFile, loadExpertPrompt } from "../prompts.ts";
+import { loadExpertFile, loadExpertPrompt, loadSkillPrompt } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
 import { describeChange, describeIntent } from "./context.ts";
 import { checkLocation } from "./locations.ts";
@@ -9,26 +9,53 @@ import type { PreparedReview } from "./prepare.ts";
 const REVIEWER_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
 const DESIGN_LIMITS: SessionLimits = { maxTurns: 40, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
 
-// The prompt for an expert lives in prompts/experts/<id>/. See src/prompts.ts.
-export type Expert = {
+// A skill reviewer reads a bundled skill from prompts/reviewers/<id>/.
+// An expert reads our own prompt from prompts/experts/<id>/. See src/prompts.ts.
+export type Reviewer = {
   id: string;
   name: string;
+  prompt: { kind: "skill"; entry: string } | { kind: "expert" };
   // Designs its own approach from the intent and the base code before it sees the branch.
   blindFirst?: boolean;
 };
 
-// A1 runs two sessions in a row, so it goes first.
-export const EXPERTS: readonly Expert[] = [
-  { id: "a1-alternatives", name: "Alternatives", blindFirst: true },
-  { id: "a2-failure-modes", name: "Failure modes" },
-  { id: "c1-defensiveness", name: "Defensiveness" },
-  { id: "c2-yagni", name: "YAGNI" },
-  { id: "c3-abstractions", name: "Abstractions" },
-  { id: "c4-reuse", name: "Reuse" },
-  { id: "c5-cohesion", name: "Cohesion and elegance" },
-];
+export type Track = {
+  id: "skills" | "foundation";
+  title: string;
+  reviewers: readonly Reviewer[];
+};
 
-export const DEFAULT_REVIEWER_CONCURRENCY = EXPERTS.length;
+// Ordered slowest first.
+export const SKILL_TRACK: Track = {
+  id: "skills",
+  title: "Skill review",
+  reviewers: [
+    { id: "97", name: "97", prompt: { kind: "skill", entry: "skills/using-97/SKILL.md" } },
+    { id: "code-smells", name: "AI code smells", prompt: { kind: "expert" } },
+    { id: "code-modularity", name: "Reviewing Code Modularity", prompt: { kind: "skill", entry: "SKILL.md" } },
+    { id: "boring-engineering", name: "Boring Engineering", prompt: { kind: "skill", entry: "SKILL.md" } },
+    { id: "brooks-lint", name: "brooks-lint", prompt: { kind: "skill", entry: "skills/brooks-review/SKILL.md" } },
+    {
+      id: "software-design",
+      name: "Software Design Agent Skill",
+      prompt: { kind: "skill", entry: "skills/software-design/SKILL.md" },
+    },
+    { id: "code-simplifier", name: "Code Simplifier", prompt: { kind: "skill", entry: "agents/code-simplifier.md" } },
+  ],
+};
+
+// Questions the approach. It never sees the skill track's findings.
+export const FOUNDATION_TRACK: Track = {
+  id: "foundation",
+  title: "Foundation review",
+  reviewers: [
+    { id: "a1-alternatives", name: "Alternatives", prompt: { kind: "expert" }, blindFirst: true },
+    { id: "a2-failure-modes", name: "Failure modes", prompt: { kind: "expert" } },
+  ],
+};
+
+// The tracks run one after the other to stay under rate limits.
+export const TRACKS: readonly Track[] = [SKILL_TRACK, FOUNDATION_TRACK];
 
 const BlindDesignSchema = z.object({ design: z.string().min(1) });
 
@@ -36,12 +63,10 @@ export type ReviewerResult =
   | { reviewerId: string; status: "completed"; findings: Finding[] }
   | { reviewerId: string; status: "failed"; error: string };
 
-export type RunReviewersOptions = {
-  experts?: readonly Expert[];
+export type RunTrackOptions = {
   intent?: IntentBrief;
   profile?: SessionProfile;
-  concurrency?: number;
-  onStart?: (expert: Expert) => void;
+  onStart?: (reviewer: Reviewer) => void;
   onEnd?: (result: ReviewerResult) => void;
 };
 
@@ -67,7 +92,7 @@ export async function mapWithConcurrency<T, R>(
 
 // Turn 1 of a blind-first expert. It reads only the base snapshot, so the branch cannot shape the design.
 async function designBlind(
-  expert: Expert,
+  expert: Reviewer,
   prepared: PreparedReview,
   intent: IntentBrief | undefined,
   profile?: SessionProfile,
@@ -93,29 +118,42 @@ async function designBlind(
   return output.design;
 }
 
+function systemPrompt(reviewer: Reviewer): Promise<string> {
+  return reviewer.prompt.kind === "skill"
+    ? loadSkillPrompt({ id: reviewer.id, entry: reviewer.prompt.entry })
+    : loadExpertPrompt(reviewer.id, { withContract: true });
+}
+
+async function openingLines(reviewer: Reviewer, design: string | undefined): Promise<string[]> {
+  if (design) return [await loadExpertFile(reviewer.id, "turn-2.md"), "", "## Your turn 1 design", "", design];
+  if (reviewer.prompt.kind === "expert") return [`Review the change below as the ${reviewer.name} expert.`];
+  return [
+    `You are the ${reviewer.name} reviewer for Clueless. Review the change below using the guidance in your instructions.`,
+    "Question whether the implementation takes the right approach. Explore the snapshot to find existing code the change could reuse.",
+  ];
+}
+
 async function reviewRequest(
-  expert: Expert,
+  reviewer: Reviewer,
   prepared: PreparedReview,
   intent: IntentBrief | undefined,
   design: string | undefined,
 ): Promise<string> {
-  const opening = design
-    ? [await loadExpertFile(expert.id, "turn-2.md"), "", "## Your turn 1 design", "", design, ""]
-    : [`Review the change below as the ${expert.name} expert.`, ""];
-  return [...opening, describeChange(prepared), "", describeIntent(intent)].join("\n");
+  const opening = await openingLines(reviewer, design);
+  return [...opening, "", describeChange(prepared), "", describeIntent(intent)].join("\n");
 }
 
-export async function runExpert(
-  expert: Expert,
+export async function runReviewer(
+  reviewer: Reviewer,
   prepared: PreparedReview,
   intent?: IntentBrief,
   profile?: SessionProfile,
 ): Promise<ReviewerResult> {
-  const design = expert.blindFirst ? await designBlind(expert, prepared, intent, profile) : undefined;
+  const design = reviewer.blindFirst ? await designBlind(reviewer, prepared, intent, profile) : undefined;
   const { output } = await runSession({
-    name: expert.id,
-    systemPrompt: await loadExpertPrompt(expert.id, { withContract: true }),
-    prompt: await reviewRequest(expert, prepared, intent, design),
+    name: reviewer.id,
+    systemPrompt: await systemPrompt(reviewer),
+    prompt: await reviewRequest(reviewer, prepared, intent, design),
     schema: ReviewerOutputSchema,
     effort: "high",
     limits: REVIEWER_LIMITS,
@@ -123,29 +161,29 @@ export async function runExpert(
     readableDir: prepared.snapshot.dir,
   });
   const findings = await Promise.all(
-    output.findings.map(async (expertFinding, index) => {
-      const finding: Finding = { ...expertFinding, id: `${expert.id}-${index + 1}`, reviewerId: expert.id };
+    output.findings.map(async (reviewerFinding, index) => {
+      const finding: Finding = { ...reviewerFinding, id: `${reviewer.id}-${index + 1}`, reviewerId: reviewer.id };
       const locationNote = await checkLocation(prepared.snapshot.dir, finding);
       return locationNote ? { ...finding, locationNote } : finding;
     }),
   );
-  return { reviewerId: expert.id, status: "completed", findings };
+  return { reviewerId: reviewer.id, status: "completed", findings };
 }
 
-export async function runExperts(
+// Runs every reviewer in the track at once.
+export async function runTrack(
+  track: Track,
   prepared: PreparedReview,
-  options: RunReviewersOptions = {},
+  options: RunTrackOptions = {},
 ): Promise<ReviewerResult[]> {
-  const experts = options.experts ?? EXPERTS;
-  const concurrency = options.concurrency ?? DEFAULT_REVIEWER_CONCURRENCY;
-  return mapWithConcurrency(experts, concurrency, async (expert) => {
-    options.onStart?.(expert);
+  return mapWithConcurrency(track.reviewers, track.reviewers.length, async (reviewer) => {
+    options.onStart?.(reviewer);
     let result: ReviewerResult;
     try {
-      result = await runExpert(expert, prepared, options.intent, options.profile);
+      result = await runReviewer(reviewer, prepared, options.intent, options.profile);
     } catch (error) {
       result = {
-        reviewerId: expert.id,
+        reviewerId: reviewer.id,
         status: "failed",
         error: error instanceof Error ? error.message : String(error),
       };

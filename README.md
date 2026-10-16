@@ -4,7 +4,7 @@ A code-review CLI that questions whether a branch takes the right implementation
 
 ## Acknowledgements
 
-The expert prompts in `prompts/experts/` draw on these projects. See [prompts/THIRD_PARTY_NOTICES.md](prompts/THIRD_PARTY_NOTICES.md) for their licenses and copyright lines.
+Clueless bundles pinned copies of these projects as skill reviewer prompts. See [prompts/THIRD_PARTY_NOTICES.md](prompts/THIRD_PARTY_NOTICES.md) for licenses, copyright lines, and pinned commits.
 
 - [brooks-lint](https://github.com/hyhmrright/brooks-lint) by hyhmrright. Decay risks such as change propagation and dependency disorder.
 - [Software Design Agent Skill](https://github.com/lukeramsden/software-design-agent-skill) by Luke Ramsden. A summary of John Ousterhout's *A Philosophy of Software Design*: module depth, information leakage, and layering.
@@ -13,7 +13,7 @@ The expert prompts in `prompts/experts/` draw on these projects. See [prompts/TH
 - [97](https://github.com/oribarilan/97) by Or Bar-Ilan. Themed checklists that distill *97 Things Every Programmer Should Know* (ed. Kevlin Henney, essays under CC-BY-3.0) and other books.
 - [code-simplifier](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/code-simplifier) by Anthropic. Simplifying code without changing behaviour.
 
-They also adapt techniques from these projects:
+Clueless's own prompts in `prompts/experts/` adapt techniques from the projects above and from these:
 
 - [ai-agent-skills](https://github.com/psenger/ai-agent-skills) by Philip A Senger: design critique and architecture friction.
 - [agentops](https://github.com/boshu2/agentops) by boshu2: designing from the intent alone before comparing, constructing failures, and one-way doors.
