@@ -6,6 +6,8 @@ jobs:
   build:
     # The binary targets Apple Silicon, and macos-latest runs on arm64.
     runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -22,3 +24,15 @@ jobs:
           name: clueless-darwin-arm64
           path: dist/clueless-darwin-arm64
           if-no-files-found: error
+
+      # Only main gets a release, so pushes to other branches do not change what teammates download.
+      - name: Release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${{ github.run_number }}" dist/clueless-darwin-arm64 \
+            --target "${{ github.sha }}" \
+            --title "Build ${{ github.run_number }} (${GITHUB_SHA::7})" \
+            --generate-notes \
+            --latest
