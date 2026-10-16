@@ -69,12 +69,10 @@ Clueless runs on Apple Silicon Macs. You need:
 Run this to install Clueless. Run it again to update to the latest release.
 
 ```sh
-mkdir -p ~/.local/bin
-gh release download -R scmmishra/clueless -p clueless-darwin-arm64 -O ~/.local/bin/clueless --clobber
-chmod +x ~/.local/bin/clueless
+gh api repos/scmmishra/clueless/contents/install.sh -H "Accept: application/vnd.github.raw" | bash
 ```
 
-If your shell cannot find `clueless`, add `~/.local/bin` to your PATH.
+The script installs to `~/.local/bin/clueless`. Set `CLUELESS_INSTALL_DIR` to install somewhere else. It warns if that folder is not on your PATH, or if Git or Claude Code is missing.
 
 ## Usage
 
