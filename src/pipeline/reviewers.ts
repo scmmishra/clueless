@@ -4,7 +4,7 @@ import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.
 import { describeChange, describeIntent } from "./context.ts";
 import type { PreparedReview } from "./prepare.ts";
 
-export const DEFAULT_REVIEWER_CONCURRENCY = 3;
+export const DEFAULT_REVIEWER_CONCURRENCY = 6;
 const REVIEWER_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
 
 // The prompt for a reviewer lives in prompts/reviewers/<id>/. `entry` is the skill entry
