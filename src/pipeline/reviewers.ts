@@ -13,12 +13,13 @@ export type SkillReviewer = ReviewerPromptSource & {
   name: string;
 };
 
+// Ordered slowest first, so the slow reviewers overlap with the fast ones under the concurrency limit.
 export const SKILL_REVIEWERS: readonly SkillReviewer[] = [
+  { id: "97", name: "97", entry: "skills/using-97/SKILL.md" },
+  { id: "code-modularity", name: "Reviewing Code Modularity", entry: "SKILL.md" },
+  { id: "boring-engineering", name: "Boring Engineering", entry: "SKILL.md" },
   { id: "brooks-lint", name: "brooks-lint", entry: "skills/brooks-review/SKILL.md" },
   { id: "software-design", name: "Software Design Agent Skill", entry: "skills/software-design/SKILL.md" },
-  { id: "boring-engineering", name: "Boring Engineering", entry: "SKILL.md" },
-  { id: "code-modularity", name: "Reviewing Code Modularity", entry: "SKILL.md" },
-  { id: "97", name: "97", entry: "skills/using-97/SKILL.md" },
   { id: "code-simplifier", name: "Code Simplifier", entry: "agents/code-simplifier.md" },
 ];
 
@@ -31,7 +32,8 @@ export type RunReviewersOptions = {
   intent?: IntentBrief;
   profile?: SessionProfile;
   concurrency?: number;
-  onProgress?: (message: string) => void;
+  onStart?: (reviewer: SkillReviewer) => void;
+  onEnd?: (result: ReviewerResult) => void;
 };
 
 export async function mapWithConcurrency<T, R>(
@@ -96,18 +98,18 @@ export async function runSkillReviewers(
   const reviewers = options.reviewers ?? SKILL_REVIEWERS;
   const concurrency = options.concurrency ?? DEFAULT_REVIEWER_CONCURRENCY;
   return mapWithConcurrency(reviewers, concurrency, async (reviewer) => {
-    options.onProgress?.(`Reviewing with ${reviewer.name}`);
+    options.onStart?.(reviewer);
+    let result: ReviewerResult;
     try {
-      const result = await runSkillReviewer(reviewer, prepared, options.intent, options.profile);
-      options.onProgress?.(`${reviewer.name} finished with ${result.status === "completed" ? result.findings.length : 0} findings`);
-      return result;
+      result = await runSkillReviewer(reviewer, prepared, options.intent, options.profile);
     } catch (error) {
-      options.onProgress?.(`${reviewer.name} failed`);
-      return {
+      result = {
         reviewerId: reviewer.id,
         status: "failed",
         error: error instanceof Error ? error.message : String(error),
       };
     }
+    options.onEnd?.(result);
+    return result;
   });
 }
