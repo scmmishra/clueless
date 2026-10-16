@@ -22,8 +22,6 @@ Two experts question the approach:
 - `shared/output-contract.md` sets the finding format. Every session that reports findings gets it last.
 - `THIRD_PARTY_NOTICES.md` lists each source repository, its pinned commit, its copyright line, and its full license text.
 
-The `experts/c1-*` to `experts/c5-*` prompts are the sources the code-smells prompt was condensed from. Clueless does not load them.
-
 ## How a prompt is built
 
 `src/prompts.ts` builds the prompts.

@@ -12,7 +12,7 @@ afterAll(() => rm(dir, { recursive: true, force: true }));
 function finding(file: string, start: number, end: number): Finding {
   return {
     id: "f-1",
-    reviewerId: "c1-defensiveness",
+    reviewerId: "code-smells",
     level: "code",
     file,
     lines: { start, end },
