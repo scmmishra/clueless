@@ -15,8 +15,8 @@ export function renderReport({ prepared, reviewerResults, compiled }: ReportInpu
     "",
     `Reviewed ${refs.currentBranch} (${refs.currentCommit.slice(0, 7)}) against ${refs.baseBranch} (merge base ${refs.mergeBase.slice(0, 7)}).`,
     "",
-    "## Assumptions",
-    ...listOrNone(prepared.assumptions),
+    "## Excluded changed files",
+    ...listOrNone(prepared.excludedChangedFiles.map((entry) => `${entry.path} (${entry.reason})`)),
     "",
     "## Reviewers",
     ...reviewerResults.map((result) =>
