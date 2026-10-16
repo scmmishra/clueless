@@ -66,7 +66,7 @@ Clueless runs on Apple Silicon Macs. You need:
 - Claude Code, with `claude` on your PATH. Run `claude` once and log in.
 - The GitHub CLI, logged in with access to this repository. Clueless also uses it to read the branch's pull request.
 
-Run this to install Clueless. Run it again to update to the latest build.
+Run this to install Clueless. Run it again to update to the latest release.
 
 ```sh
 mkdir -p ~/.local/bin

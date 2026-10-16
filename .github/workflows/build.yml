@@ -17,22 +17,22 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
+      # Every push builds, as a check that the binary still compiles.
       - run: bun run build
 
-      - uses: actions/upload-artifact@v4
-        with:
-          name: clueless-darwin-arm64
-          path: dist/clueless-darwin-arm64
-          if-no-files-found: error
-
-      # Only main gets a release, so pushes to other branches do not change what teammates download.
+      # Each package.json version is released once, from main. Bump the version to publish a new release.
       - name: Release
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "build-${{ github.run_number }}" dist/clueless-darwin-arm64 \
-            --target "${{ github.sha }}" \
-            --title "Build ${{ github.run_number }} (${GITHUB_SHA::7})" \
+          tag="v$(bun -e 'console.log(require("./package.json").version)')"
+          if gh release view "$tag" > /dev/null 2>&1; then
+            echo "$tag is already released."
+            exit 0
+          fi
+          gh release create "$tag" dist/clueless-darwin-arm64 \
+            --target "$GITHUB_SHA" \
+            --title "$tag" \
             --generate-notes \
             --latest
