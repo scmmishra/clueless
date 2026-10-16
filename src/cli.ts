@@ -1,11 +1,12 @@
 #!/usr/bin/env bun
 import { Command } from "commander";
-import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile } from "./agent.ts";
+import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type SessionStats } from "./agent.ts";
 import { compileFindings } from "./pipeline/compile.ts";
 import { inferIntent } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeSnapshot } from "./pipeline/prepare.ts";
-import { runSkillReviewers } from "./pipeline/reviewers.ts";
+import { runSkillReviewers, type ReviewerResult } from "./pipeline/reviewers.ts";
+import { formatCost, ProgressView } from "./progress.ts";
 import { renderReport } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
 
@@ -37,30 +38,42 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
   return program;
 }
 
-async function debugProfile(progress: (message: string) => void): Promise<SessionProfile> {
+async function sessionProfile(debug: boolean, view: ProgressView): Promise<SessionProfile> {
+  const onSessionEnd = (stats: SessionStats) => view.recordSession(stats);
+  if (!debug) return { ...DEFAULT_PROFILE, onSessionEnd };
   const effort = await lowestEffort(HAIKU_MODEL);
-  progress(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}`);
-  return {
-    model: HAIKU_MODEL,
-    effort,
-    onSessionEnd: (stats) =>
-      progress(
-        `${stats.name}: ${stats.turns} turns, $${stats.costUsd.toFixed(3)}, ${Math.round(stats.durationMs / 1000)}s`,
-      ),
-  };
+  view.note(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}. Not a real review.`);
+  return { model: HAIKU_MODEL, effort, onSessionEnd };
+}
+
+function reviewerDetail(result: ReviewerResult): string {
+  return result.status === "completed" ? `${result.findings.length} findings` : result.error;
 }
 
 export async function runReview(options: ReviewOptions): Promise<void> {
-  const progress = (message: string) => console.error(`> ${message}`);
+  const view = new ProgressView();
+  try {
+    await reviewWithProgress(options, view);
+  } finally {
+    view.stop();
+  }
+}
 
-  progress("Checking prerequisites");
-  await checkPrerequisites();
-  const profile = options.debug ? await debugProfile(progress) : DEFAULT_PROFILE;
+async function reviewWithProgress(options: ReviewOptions, view: ProgressView): Promise<void> {
+  view.title("clueless review");
+  await view.task("prerequisites", "Prerequisites", () => checkPrerequisites());
+  const profile = await sessionProfile(options.debug, view);
 
-  progress("Preparing snapshot");
-  const prepared = await prepare({ repoPath: process.cwd(), ...options });
+  const prepared = await view.task(
+    "prepare",
+    "Snapshot",
+    () => prepare({ repoPath: process.cwd(), ...options }),
+    (result) =>
+      `${result.refs.currentBranch} vs ${result.refs.baseBranch} · ${result.changedFiles.length} files`,
+  );
   // A signal skips the finally block below, so remove the snapshot here too.
   const onSignal = async () => {
+    view.stop();
     await removeSnapshot(prepared.snapshot);
     process.exit(INTERRUPTED_EXIT_CODE);
   };
@@ -69,25 +82,48 @@ export async function runReview(options: ReviewOptions): Promise<void> {
   try {
     if (prepared.changedFiles.length === 0) {
       const { currentBranch, baseBranch } = prepared.refs;
+      view.finish("nothing to review");
       process.stdout.write(`No reviewable committed changes between ${currentBranch} and ${baseBranch}.\n`);
       return;
     }
 
-    progress("Inferring intent");
     let intent: IntentBrief | undefined;
     let intentError: string | undefined;
+    view.start("intent", "Intent");
     try {
       intent = await inferIntent(prepared, profile);
+      view.succeed("intent");
     } catch (error) {
       intentError = error instanceof Error ? error.message : String(error);
-      progress("Intent brief failed, continuing without it");
+      view.fail("intent", `continuing without it: ${intentError}`);
     }
 
-    const reviewerResults = await runSkillReviewers(prepared, { intent, profile, onProgress: progress });
-    progress("Compiling findings");
+    const reviewerResults = await runSkillReviewers(prepared, {
+      intent,
+      profile,
+      onStart: (reviewer) => view.start(reviewer.id, reviewer.id),
+      onEnd: (result) =>
+        result.status === "completed"
+          ? view.succeed(result.reviewerId, reviewerDetail(result))
+          : view.fail(result.reviewerId, reviewerDetail(result)),
+    });
+
+    view.start("compile", "Compile");
     const compile = await compileFindings(reviewerResults, profile);
-    process.stdout.write(renderReport({ prepared, intent, intentError, reviewerResults, compile, debug: options.debug }));
-    if (reviewerResults.every((result) => result.status === "failed")) {
+    if (compile.error) view.fail("compile", `findings left ungrouped: ${compile.error}`);
+    else view.succeed("compile", `${compile.compiled.groups.length} findings`);
+
+    const failed = reviewerResults.filter((result) => result.status === "failed").length;
+    view.finish(
+      [
+        `${compile.compiled.groups.length} findings`,
+        ...(failed > 0 ? [`${failed} reviewers failed`] : []),
+        formatCost(view.costUsd),
+      ].join(" · "),
+    );
+    view.stop();
+    process.stdout.write(`\n${renderReport({ prepared, intent, intentError, reviewerResults, compile, debug: options.debug })}`);
+    if (failed === reviewerResults.length) {
       throw new Error("Every reviewer failed. See Limitations in the report.");
     }
   } finally {
