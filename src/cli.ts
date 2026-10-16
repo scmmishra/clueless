@@ -5,7 +5,7 @@ import { compileFindings } from "./pipeline/compile.ts";
 import { inferIntent } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeSnapshot } from "./pipeline/prepare.ts";
-import { runSkillReviewers, type ReviewerResult } from "./pipeline/reviewers.ts";
+import { runSkillReviewers, SKILL_REVIEWERS, type ReviewerResult } from "./pipeline/reviewers.ts";
 import { formatCost, ProgressView } from "./progress.ts";
 import { formatForStdout, renderReport } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
@@ -98,6 +98,10 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
       view.fail("intent", `continuing without it: ${intentError}`);
     }
 
+    view.beginBoard(
+      "Reviewers",
+      SKILL_REVIEWERS.map((reviewer) => ({ key: reviewer.id, label: reviewer.id })),
+    );
     const reviewerResults = await runSkillReviewers(prepared, {
       intent,
       profile,
@@ -107,6 +111,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
           ? view.succeed(result.reviewerId, reviewerDetail(result))
           : view.fail(result.reviewerId, reviewerDetail(result)),
     });
+    view.endBoard();
 
     view.start("compile", "Compile");
     const compile = await compileFindings(reviewerResults, profile);
