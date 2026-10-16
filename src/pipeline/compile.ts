@@ -11,7 +11,7 @@ Do not merge findings that only look similar but challenge different decisions.
 Keep distinct remedies separate. Record contradictions between reviewers instead of resolving them.
 Repetition is not evidence of correctness. Several reviewers agreeing does not make a finding stronger.
 Set priority by the size of the consequence for the codebase, not by how many reviewers raised it.
-Write each summary as one plain sentence naming the challenged decision.`;
+Write each summary as one plain sentence of at most 20 words that names the challenged decision.`;
 
 export type CompileResult = {
   compiled: CompiledFindings;

@@ -35,7 +35,7 @@ Return one JSON object with a `findings` array. Return no other text.
       "file": "src/cache.ts",
       "lines": { "start": 10, "end": 42 },
       "challengedDecision": "Adds a custom LRU cache.",
-      "evidence": "src/cache.ts:10-42 reimplements eviction.",
+      "evidence": "Reimplements eviction. src/util/cache.ts already provides an LRU cache.",
       "consequence": "Two cache implementations to maintain.",
       "alternative": "Reuse the existing cache in src/util/cache.ts.",
       "tradeoff": "The existing cache has no TTL support."
@@ -49,7 +49,7 @@ Each finding has these fields. Every field is required. Every string must be non
 - `file`: the path of the production file, relative to the repository root.
 - `lines`: the line range in `file` at the reviewed commit. `start` and `end` are positive integers. `end` is greater than or equal to `start`.
 - `challengedDecision`: the implementation decision you question, in one sentence.
-- `evidence`: what you saw in the code, with file and line references.
+- `evidence`: what you saw in the code. Do not repeat `file` and `lines`. Name other files and lines only when they add to the evidence.
 - `consequence`: what this decision costs, or what it makes harder.
 - `alternative`: the concrete approach you recommend instead.
 - `tradeoff`: what the alternative costs or gives up.
