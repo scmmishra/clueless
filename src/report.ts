@@ -2,8 +2,8 @@ import type { CompileResult } from "./pipeline/compile.ts";
 import { collectFindings } from "./pipeline/compile.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult, Track } from "./pipeline/reviewers.ts";
-import type { SessionStats } from "./agent.ts";
 import { formatCost, plural } from "./format.ts";
+import type { SessionCost } from "./progress.ts";
 import type { CompiledGroup, Finding, IntentBrief } from "./schema.ts";
 
 export type TrackReport = {
@@ -19,7 +19,7 @@ export type ReportInput = {
   intent?: IntentBrief;
   intentError?: string;
   tracks: readonly TrackReport[];
-  sessions: readonly SessionStats[];
+  sessions: readonly SessionCost[];
   debug?: boolean;
 };
 

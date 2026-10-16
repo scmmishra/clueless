@@ -3,6 +3,7 @@ import {
   query,
   type CanUseTool,
   type EffortLevel,
+  type ModelUsage,
   type Query,
   type SDKResultMessage,
   type SDKUserMessage,
@@ -23,9 +24,14 @@ export type SessionLimits = {
 
 export type SessionStats = {
   name: string;
-  turns: number;
-  costUsd: number;
+  model: string;
+  effort?: EffortLevel;
+  systemPrompt: string;
+  prompt: string;
   durationMs: number;
+  // Absent when the session ended without a result, such as on a timeout.
+  usage?: { turns: number; costUsd: number; modelUsage: Record<string, ModelUsage> };
+  error?: string;
 };
 
 // Applies to every session in a run. The default profile keeps each stage's own effort.
@@ -98,16 +104,20 @@ function sessionEffort(input: SessionInput<z.ZodType>): EffortLevel | undefined 
 
 export async function runSession<T extends z.ZodType>(input: SessionInput<T>): Promise<SessionResult<z.infer<T>>> {
   const profile = input.profile ?? DEFAULT_PROFILE;
+  const effort = sessionEffort(input);
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), input.limits.timeoutMs);
   const tools = input.readableDir ? READ_ONLY_TOOLS : [];
+  const startedAt = Date.now();
+  let result: SDKResultMessage | undefined;
+  let error: string | undefined;
 
   try {
     const session = query({
       prompt: input.prompt,
       options: {
         model: profile.model,
-        effort: sessionEffort(input),
+        effort,
         systemPrompt: input.systemPrompt,
         cwd: input.readableDir,
         tools,
@@ -123,7 +133,6 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
       },
     });
 
-    let result: SDKResultMessage | undefined;
     for await (const message of session) {
       if (message.type === "result") result = message;
     }
@@ -132,12 +141,6 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
       throw new Error(`timed out after ${Math.round(input.limits.timeoutMs / 1000)}s`);
     }
     if (!result) throw new Error("the session ended without a result");
-    profile.onSessionEnd?.({
-      name: input.name,
-      turns: result.num_turns,
-      costUsd: result.total_cost_usd,
-      durationMs: result.duration_ms,
-    });
     if (result.subtype !== "success" || result.is_error) throw new Error(resultError(result));
 
     const parsed = input.schema.safeParse(result.structured_output);
@@ -145,13 +148,24 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
       throw new Error(`output did not match the contract: ${z.prettifyError(parsed.error)}`);
     }
     return { output: parsed.data, costUsd: result.total_cost_usd, durationMs: result.duration_ms };
-  } catch (error) {
-    if (abortController.signal.aborted) {
-      throw new Error(`timed out after ${Math.round(input.limits.timeoutMs / 1000)}s`);
-    }
-    throw error;
+  } catch (caught) {
+    const failure = abortController.signal.aborted
+      ? new Error(`timed out after ${Math.round(input.limits.timeoutMs / 1000)}s`)
+      : caught;
+    error = failure instanceof Error ? failure.message : String(failure);
+    throw failure;
   } finally {
     clearTimeout(timeout);
+    profile.onSessionEnd?.({
+      name: input.name,
+      model: profile.model,
+      effort,
+      systemPrompt: input.systemPrompt,
+      prompt: input.prompt,
+      durationMs: Date.now() - startedAt,
+      usage: result && { turns: result.num_turns, costUsd: result.total_cost_usd, modelUsage: result.modelUsage },
+      error,
+    });
   }
 }
 

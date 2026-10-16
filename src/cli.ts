@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 import { Command } from "commander";
 import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type SessionStats } from "./agent.ts";
+import { History, type RunLog } from "./history.ts";
 import { compileFindings } from "./pipeline/compile.ts";
 import { inferIntent, intentFromUser } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
@@ -47,8 +48,11 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
   return program;
 }
 
-async function sessionProfile(debug: boolean, view: ProgressView): Promise<SessionProfile> {
-  const onSessionEnd = (stats: SessionStats) => view.recordSession(stats);
+async function sessionProfile(
+  debug: boolean,
+  view: ProgressView,
+  onSessionEnd: (stats: SessionStats) => void,
+): Promise<SessionProfile> {
   if (!debug) return { ...DEFAULT_PROFILE, onSessionEnd };
   const effort = await lowestEffort(HAIKU_MODEL);
   view.note(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}. Not a real review.`);
@@ -89,28 +93,47 @@ async function runTrackWithProgress(
   return { track, reviewerResults, compile, compileSession };
 }
 
+// The run being recorded, so the signal handler can mark it interrupted.
+type Recording = { history?: History; run?: RunLog };
+
+function openHistory(view: ProgressView): History | undefined {
+  try {
+    return History.open();
+  } catch (error) {
+    view.note(`Not recording this run: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
 export async function runReview(options: ReviewOptions): Promise<void> {
   const view = new ProgressView();
+  const recording: Recording = {};
   // A signal skips finally blocks, so remove snapshots here before exiting.
   // Registered before Prepare, so an interrupt during the export also cleans up.
   const onSignal = () => {
     view.stop();
     removeActiveSnapshotsSync();
+    recording.run?.finish({ status: "interrupted", costUsd: view.costUsd });
     process.exit(INTERRUPTED_EXIT_CODE);
   };
   for (const signal of EXIT_SIGNALS) process.once(signal, onSignal);
   try {
-    await reviewWithProgress(options, view);
+    await reviewWithProgress(options, view, recording);
   } finally {
     for (const signal of EXIT_SIGNALS) process.off(signal, onSignal);
     view.stop();
+    recording.history?.close();
   }
 }
 
-async function reviewWithProgress(options: ReviewOptions, view: ProgressView): Promise<void> {
+async function reviewWithProgress(options: ReviewOptions, view: ProgressView, recording: Recording): Promise<void> {
   view.title("clueless review");
   await view.task("prerequisites", "Prerequisites", () => checkPrerequisites());
-  const profile = await sessionProfile(options.debug, view);
+  recording.history = openHistory(view);
+  const profile = await sessionProfile(options.debug, view, (stats) => {
+    view.recordSession(stats);
+    recording.run?.recordSession(stats);
+  });
 
   const prepared = await view.task(
     "prepare",
@@ -126,8 +149,28 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
       process.stdout.write(`No reviewable committed changes between ${currentBranch} and ${baseBranch}.\n`);
       return;
     }
+    recording.run = await recording.history?.startRun({
+      prepared,
+      model: profile.model,
+      debug: options.debug,
+      userIntent: options.intent,
+    });
+    await reviewAndReport(prepared, options, profile, view, recording.run);
+  } finally {
+    await removeSnapshots(prepared);
+  }
+}
 
-    let intent: IntentBrief | undefined;
+async function reviewAndReport(
+  prepared: PreparedReview,
+  options: ReviewOptions,
+  profile: SessionProfile,
+  view: ProgressView,
+  run: RunLog | undefined,
+): Promise<void> {
+  let intent: IntentBrief | undefined;
+  let report: string | undefined;
+  try {
     let intentError: string | undefined;
     view.start("intent", "Intent");
     try {
@@ -140,7 +183,11 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
     }
 
     const tracks: TrackReport[] = [];
-    for (const track of TRACKS) tracks.push(await runTrackWithProgress(track, prepared, intent, profile, view));
+    for (const track of TRACKS) {
+      const trackReport = await runTrackWithProgress(track, prepared, intent, profile, view);
+      run?.recordTrack({ trackId: track.id, ...trackReport });
+      tracks.push(trackReport);
+    }
 
     const findings = tracks.reduce((sum, track) => sum + track.compile.compiled.groups.length, 0);
     const results = tracks.flatMap((track) => track.reviewerResults);
@@ -153,7 +200,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
       ].join(" · "),
     );
     view.stop();
-    const report = renderReport({
+    report = renderReport({
       prepared,
       intent,
       intentError,
@@ -165,8 +212,11 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView): P
     if (failed === results.length) {
       throw new Error("Every reviewer failed. See Limitations in the report.");
     }
-  } finally {
-    await removeSnapshots(prepared);
+    run?.finish({ status: "completed", intent, costUsd: view.costUsd, report });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    run?.finish({ status: "failed", error: message, intent, costUsd: view.costUsd, report });
+    throw error;
   }
 }
 

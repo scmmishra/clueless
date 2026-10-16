@@ -2,6 +2,10 @@
 
 A code-review CLI that questions whether a branch takes the right implementation approach.
 
+## History
+
+Clueless records every review in `~/.clueless/history.sqlite`. Each run stores the refs, the Clueless commit, every session's prompts, cost and token usage, each reviewer finding, the compiled groups, and the report. The file stays on your machine. It holds excerpts of the reviewed code.
+
 ## Acknowledgements
 
 Clueless bundles pinned copies of these projects as skill reviewer prompts. See [prompts/THIRD_PARTY_NOTICES.md](prompts/THIRD_PARTY_NOTICES.md) for licenses, copyright lines, and pinned commits.

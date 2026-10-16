@@ -17,6 +17,13 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
+// The cost of one session that returned a result.
+export type SessionCost = {
+  name: string;
+  turns: number;
+  costUsd: number;
+};
+
 type BoardStatus = "queued" | "running" | "done" | "failed";
 
 type BoardEntry = {
@@ -41,7 +48,7 @@ export class ProgressView {
   private readonly animated = Boolean(process.stderr.isTTY);
   private readonly startedAt = Date.now();
   private readonly running = new Map<string, { label: string; startedAt: number }>();
-  private readonly stats = new Map<string, SessionStats>();
+  private readonly stats = new Map<string, SessionCost>();
   private totalCostUsd = 0;
   private activeSpinner: SpinnerResult | undefined;
   private board: Board | undefined;
@@ -52,7 +59,7 @@ export class ProgressView {
     return this.totalCostUsd;
   }
 
-  get sessions(): SessionStats[] {
+  get sessions(): SessionCost[] {
     return [...this.stats.values()];
   }
 
@@ -64,9 +71,11 @@ export class ProgressView {
     this.write(() => log.info(this.style("dim", text), this.logOptions));
   }
 
+  // A session that ended without a result reports no cost.
   recordSession(stats: SessionStats): void {
-    this.stats.set(stats.name, stats);
-    this.totalCostUsd += stats.costUsd;
+    if (!stats.usage) return;
+    this.stats.set(stats.name, { name: stats.name, turns: stats.usage.turns, costUsd: stats.usage.costUsd });
+    this.totalCostUsd += stats.usage.costUsd;
   }
 
   // Shows every task in the group as queued until it starts.

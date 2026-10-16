@@ -1,0 +1,133 @@
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { History } from "../src/history.ts";
+import type { PreparedReview } from "../src/pipeline/prepare.ts";
+import type { Finding } from "../src/schema.ts";
+
+const prepared = {
+  repoPath: "/repo",
+  refs: {
+    currentBranch: "feature",
+    currentCommit: "a".repeat(40),
+    baseBranch: "origin/main",
+    baseCommit: "b".repeat(40),
+    mergeBase: "c".repeat(40),
+  },
+  changedFiles: [{ path: "src/cache.ts", status: "modified" }],
+  commits: [{ sha: "a".repeat(40), subject: "feat: add a cache", body: "" }],
+} as unknown as PreparedReview;
+
+const finding: Finding = {
+  id: "97-1",
+  reviewerId: "97",
+  level: "code",
+  file: "src/cache.ts",
+  lines: { start: 10, end: 42 },
+  challengedDecision: "Adds a custom LRU cache.",
+  evidence: "src/cache.ts:10-42 reimplements eviction.",
+  checked: [],
+  assumptions: [],
+  preExisting: false,
+  consequence: "Two cache implementations to maintain.",
+  alternative: "Reuse the existing cache.",
+  tradeoff: "The existing cache has no TTL support.",
+};
+
+function session(name: string, systemPrompt: string) {
+  return {
+    name,
+    model: "claude-haiku-5-5",
+    systemPrompt,
+    prompt: "Review the change.",
+    durationMs: 1000,
+    usage: { turns: 3, costUsd: 0.01, modelUsage: {} },
+  };
+}
+
+let dir: string;
+let path: string;
+
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), "clueless-history-"));
+  path = join(dir, "nested", "history.sqlite");
+});
+
+afterEach(async () => {
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe("History", () => {
+  test("records a run with its sessions, findings and groups", async () => {
+    const history = History.open(path);
+    const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: true });
+    run.recordSession(session("97", "shared prompt"));
+    run.recordSession(session("brooks-lint", "shared prompt"));
+    run.recordSession({ ...session("a1-alternatives", "own prompt"), usage: undefined, error: "timed out after 900s" });
+    run.recordTrack({
+      trackId: "skills",
+      reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
+      compile: {
+        compiled: {
+          groups: [
+            {
+              id: "G1",
+              level: "code",
+              priority: "low",
+              summary: "Custom cache.",
+              sourceFindingIds: ["97-1"],
+              decision: "Adds a cache.",
+              evidence: ["src/cache.ts:10-42"],
+              consequence: "Two caches.",
+              tradeoff: "No TTL.",
+              remedies: ["Reuse the cache."],
+              contradictions: [],
+            },
+          ],
+        },
+      },
+    });
+    run.finish({ status: "completed", costUsd: 0.02, report: "# Clueless review\n" });
+    history.close();
+
+    const db = new Database(path, { readonly: true });
+    expect(db.query("SELECT status, debug, changed_files, report FROM runs").get()).toEqual({
+      status: "completed",
+      debug: 1,
+      changed_files: 1,
+      report: "# Clueless review\n",
+    });
+    expect(db.query("SELECT COUNT(*) AS count FROM prompts").get()).toEqual({ count: 3 });
+    expect(db.query("SELECT cost_usd, error FROM sessions WHERE name = 'a1-alternatives'").get()).toEqual({
+      cost_usd: null,
+      error: "timed out after 900s",
+    });
+    expect(db.query("SELECT reviewer_id, track FROM findings").get()).toEqual({ reviewer_id: "97", track: "skills" });
+    expect(db.query("SELECT source_finding_ids FROM finding_groups").get()).toEqual({
+      source_finding_ids: '["97-1"]',
+    });
+    db.close();
+  });
+
+  test("opens an existing history without recreating it", async () => {
+    const first = History.open(path);
+    (await first.startRun({ prepared, model: "claude-opus-5-5", debug: false })).finish({
+      status: "interrupted",
+      costUsd: 0,
+    });
+    first.close();
+
+    const second = History.open(path);
+    await second.startRun({ prepared, model: "claude-opus-5-5", debug: false });
+    second.close();
+
+    const db = new Database(path, { readonly: true });
+    expect(db.query("SELECT status FROM runs ORDER BY rowid").all()).toEqual([
+      { status: "interrupted" },
+      { status: "running" },
+    ]);
+    db.close();
+  });
+});
