@@ -11,7 +11,10 @@ Do not merge findings that only look similar but challenge different decisions.
 Keep distinct remedies separate. Record contradictions between reviewers instead of resolving them.
 Repetition is not evidence of correctness. Several reviewers agreeing does not make a finding stronger.
 Set priority by the size of the consequence for the codebase, not by how many reviewers raised it.
-Write each summary as one plain sentence of at most 20 words that names the challenged decision.`;
+Write each summary as one plain sentence of at most 20 words that names the challenged decision.
+For each group, merge the source findings into one decision, one consequence and one tradeoff.
+Write evidence as a list with one bullet per distinct fact. Drop facts that repeat another bullet.
+Keep file and line references inside evidence when they support the point.`;
 
 export type CompileResult = {
   compiled: CompiledFindings;
@@ -30,6 +33,10 @@ function ungrouped(findings: readonly Finding[]): CompiledFindings {
       priority: "medium",
       summary: finding.challengedDecision,
       sourceFindingIds: [finding.id],
+      decision: finding.challengedDecision,
+      evidence: [finding.evidence],
+      consequence: finding.consequence,
+      tradeoff: finding.tradeoff,
       remedies: [finding.alternative],
       contradictions: [],
     })),

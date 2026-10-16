@@ -39,6 +39,11 @@ export const CompiledGroupSchema = z.object({
   priority: PrioritySchema,
   summary: z.string().min(1),
   sourceFindingIds: z.array(z.string().min(1)).min(1),
+  // Merged from the source findings, so the report states each point once.
+  decision: z.string().min(1),
+  evidence: z.array(z.string().min(1)).min(1),
+  consequence: z.string().min(1),
+  tradeoff: z.string().min(1),
   remedies: z.array(z.string().min(1)),
   contradictions: z.array(z.string().min(1)),
 });

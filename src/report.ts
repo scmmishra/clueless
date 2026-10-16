@@ -52,7 +52,6 @@ export function renderReport(input: ReportInput): string {
 
 function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {
   const sources = group.sourceFindingIds.flatMap((id) => findingsById.get(id) ?? []);
-  const first = sources[0];
   const reviewers = [...new Set(sources.map((finding) => finding.reviewerId))];
 
   // Markdown joins consecutive lines into one paragraph, so every field gets its own block.
@@ -62,21 +61,27 @@ function renderGroup(group: CompiledGroup, number: number, findingsById: Map<str
     `\`${group.priority}\` · raised by ${reviewers.join(", ")} · ${DELIBERATION_STATUS}`,
     "",
   ];
-  if (first) lines.push(`**Decision:** ${first.challengedDecision}`, "");
-  lines.push("**Evidence:**", "");
-  for (const finding of sources) {
-    const note = finding.locationNote ? ` _(location unverified: ${finding.locationNote})_` : "";
-    lines.push(`- \`${finding.file}:${finding.lines.start}-${finding.lines.end}\`${note} ${finding.evidence}`);
-  }
-  lines.push("");
-  if (first) lines.push(`**Consequence:** ${first.consequence}`, "");
+  lines.push(`**Decision:** ${group.decision}`, "");
+  lines.push(`**Locations:** ${locations(sources).join(", ")}`, "");
+  lines.push("**Evidence:**", "", ...group.evidence.map((item) => `- ${item}`), "");
+  lines.push(`**Consequence:** ${group.consequence}`, "");
   lines.push(group.remedies.length > 1 ? "**Alternatives:**" : "**Alternative:**", "");
   lines.push(...group.remedies.map((remedy) => `- ${remedy}`), "");
-  if (first) lines.push(`**Tradeoff:** ${first.tradeoff}`, "");
+  lines.push(`**Tradeoff:** ${group.tradeoff}`, "");
   if (group.contradictions.length > 0) {
     lines.push("**Contradictions:**", "", ...group.contradictions.map((item) => `- ${item}`), "");
   }
   return lines;
+}
+
+function locations(sources: readonly Finding[]): string[] {
+  const unique = new Map<string, string>();
+  for (const finding of sources) {
+    const location = `${finding.file}:${finding.lines.start}-${finding.lines.end}`;
+    const note = finding.locationNote ? ` (unverified: ${finding.locationNote})` : "";
+    unique.set(location, `\`${location}\`${note}`);
+  }
+  return [...unique.values()];
 }
 
 // Renders the markdown report as styled terminal text. Files and pipes get the markdown itself.
