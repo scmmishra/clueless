@@ -95,7 +95,7 @@ export async function compileFindings(
       systemPrompt: SYSTEM_PROMPT,
       prompt: `Findings as JSON:\n${JSON.stringify(findings, null, 2)}`,
       schema: CompiledFindingsSchema,
-      effort: "high",
+      effort: "medium",
       limits: COMPILE_LIMITS,
       profile: options.profile,
     });
