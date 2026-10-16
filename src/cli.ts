@@ -61,6 +61,9 @@ export async function runReview(options: ReviewOptions): Promise<void> {
     progress("Compiling findings");
     const compile = await compileFindings(reviewerResults);
     process.stdout.write(renderReport({ prepared, intent, intentError, reviewerResults, compile }));
+    if (reviewerResults.every((result) => result.status === "failed")) {
+      throw new Error("Every reviewer failed. See Limitations in the report.");
+    }
   } finally {
     await removeSnapshot(prepared.snapshot);
   }
