@@ -9,6 +9,7 @@ export const SNAPSHOT_DIR_PREFIX = "clueless-snapshot-";
 // Relative to the snapshot root. Reviewers read the branch diff from here.
 export const DIFF_PATH = ".clueless/changes.diff";
 
+const PREFERRED_REMOTE = "origin";
 const FALLBACK_BASE_BRANCHES = ["origin/main", "origin/master", "main", "master"];
 const SYMLINK_MODE = "120000";
 
@@ -89,6 +90,8 @@ async function currentBranchLabel(repoPath: string, ref: string): Promise<string
 
 export async function findDefaultBaseBranch(repoPath: string): Promise<string> {
   const remotes = (await git(repoPath, ["remote"])).split("\n").filter(Boolean);
+  // Forks often have several remotes. origin is the conventional upstream for the checkout.
+  remotes.sort((a, b) => Number(b === PREFERRED_REMOTE) - Number(a === PREFERRED_REMOTE));
   for (const remote of remotes) {
     try {
       const ref = await git(repoPath, ["symbolic-ref", "--quiet", "--short", `refs/remotes/${remote}/HEAD`]);
