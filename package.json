@@ -7,6 +7,10 @@
   "bin": {
     "clueless": "./src/cli.ts"
   },
+  "files": [
+    "src",
+    "prompts"
+  ],
   "scripts": {
     "typecheck": "bun check",
     "test": "bun test"

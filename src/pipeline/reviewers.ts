@@ -1,21 +1,22 @@
+import type { ReviewerPromptSource } from "../prompts.ts";
 import type { Finding } from "../schema.ts";
 import type { PreparedReview } from "./prepare.ts";
 
 export const DEFAULT_REVIEWER_CONCURRENCY = 3;
 
-export type SkillReviewer = {
-  id: string;
+// The prompt for a reviewer lives in prompts/reviewers/<id>/. `entry` is the skill entry
+// file, relative to that directory. See src/prompts.ts.
+export type SkillReviewer = ReviewerPromptSource & {
   name: string;
-  promptDir: string;
 };
 
 export const SKILL_REVIEWERS: readonly SkillReviewer[] = [
-  { id: "brooks-lint", name: "brooks-lint", promptDir: "prompts/brooks-lint" },
-  { id: "software-design", name: "Software Design Agent Skill", promptDir: "prompts/software-design" },
-  { id: "boring-engineering", name: "Boring Engineering", promptDir: "prompts/boring-engineering" },
-  { id: "code-modularity", name: "Reviewing Code Modularity", promptDir: "prompts/code-modularity" },
-  { id: "97", name: "97", promptDir: "prompts/97" },
-  { id: "code-simplifier", name: "Code Simplifier", promptDir: "prompts/code-simplifier" },
+  { id: "brooks-lint", name: "brooks-lint", entry: "skills/brooks-review/SKILL.md" },
+  { id: "software-design", name: "Software Design Agent Skill", entry: "skills/software-design/SKILL.md" },
+  { id: "boring-engineering", name: "Boring Engineering", entry: "SKILL.md" },
+  { id: "code-modularity", name: "Reviewing Code Modularity", entry: "SKILL.md" },
+  { id: "97", name: "97", entry: "skills/using-97/SKILL.md" },
+  { id: "code-simplifier", name: "Code Simplifier", entry: "agents/code-simplifier.md" },
 ];
 
 export type ReviewerResult =
