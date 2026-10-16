@@ -1,4 +1,4 @@
-import { runSession, type SessionLimits } from "../agent.ts";
+import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { CompiledFindingsSchema, type CompiledFindings, type Finding } from "../schema.ts";
 import type { ReviewerResult } from "./reviewers.ts";
 
@@ -53,17 +53,22 @@ function reconcile(compiled: CompiledFindings, findings: readonly Finding[]): Co
   };
 }
 
-export async function compileFindings(results: readonly ReviewerResult[]): Promise<CompileResult> {
+export async function compileFindings(
+  results: readonly ReviewerResult[],
+  profile?: SessionProfile,
+): Promise<CompileResult> {
   const findings = collectFindings(results);
   if (findings.length <= 1) return { compiled: ungrouped(findings) };
 
   try {
     const { output } = await runSession({
+      name: "compile",
       systemPrompt: SYSTEM_PROMPT,
       prompt: `Findings as JSON:\n${JSON.stringify(findings, null, 2)}`,
       schema: CompiledFindingsSchema,
       effort: "high",
       limits: COMPILE_LIMITS,
+      profile,
     });
     return { compiled: reconcile(output, findings) };
   } catch (error) {

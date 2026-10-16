@@ -1,9 +1,19 @@
 import { isAbsolute, relative, resolve } from "node:path";
-import { query, type CanUseTool, type EffortLevel, type SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
+import {
+  query,
+  type CanUseTool,
+  type EffortLevel,
+  type Query,
+  type SDKResultMessage,
+  type SDKUserMessage,
+} from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 
 export const OPUS_MODEL = "claude-opus-5-5";
+export const HAIKU_MODEL = "claude-haiku-5-5";
 export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
+
+const IDLE_SESSION_TIMEOUT_MS = 30_000;
 
 export type SessionLimits = {
   maxTurns: number;
@@ -11,13 +21,31 @@ export type SessionLimits = {
   timeoutMs: number;
 };
 
+export type SessionStats = {
+  name: string;
+  turns: number;
+  costUsd: number;
+  durationMs: number;
+};
+
+// Applies to every session in a run. The default profile keeps each stage's own effort.
+export type SessionProfile = {
+  model: string;
+  // Replaces each stage's effort. Null leaves effort unset, for models that do not support it.
+  effort?: EffortLevel | null;
+  onSessionEnd?: (stats: SessionStats) => void;
+};
+
+export const DEFAULT_PROFILE: SessionProfile = { model: OPUS_MODEL };
+
 export type SessionInput<T extends z.ZodType> = {
+  name: string;
   systemPrompt: string;
   prompt: string;
   schema: T;
   effort: EffortLevel;
   limits: SessionLimits;
-  model?: string;
+  profile?: SessionProfile;
   // Directory the session may read. Without it, the session gets no tools.
   readableDir?: string;
 };
@@ -62,7 +90,14 @@ function resultError(result: SDKResultMessage): string {
   return details ? `${result.subtype}: ${details}` : result.subtype;
 }
 
+function sessionEffort(input: SessionInput<z.ZodType>): EffortLevel | undefined {
+  const override = input.profile?.effort;
+  if (override === null) return undefined;
+  return override ?? input.effort;
+}
+
 export async function runSession<T extends z.ZodType>(input: SessionInput<T>): Promise<SessionResult<z.infer<T>>> {
+  const profile = input.profile ?? DEFAULT_PROFILE;
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), input.limits.timeoutMs);
   const tools = input.readableDir ? READ_ONLY_TOOLS : [];
@@ -71,8 +106,8 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
     const session = query({
       prompt: input.prompt,
       options: {
-        model: input.model ?? OPUS_MODEL,
-        effort: input.effort,
+        model: profile.model,
+        effort: sessionEffort(input),
         systemPrompt: input.systemPrompt,
         cwd: input.readableDir,
         tools,
@@ -97,6 +132,12 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
       throw new Error(`timed out after ${Math.round(input.limits.timeoutMs / 1000)}s`);
     }
     if (!result) throw new Error("the session ended without a result");
+    profile.onSessionEnd?.({
+      name: input.name,
+      turns: result.num_turns,
+      costUsd: result.total_cost_usd,
+      durationMs: result.duration_ms,
+    });
     if (result.subtype !== "success" || result.is_error) throw new Error(resultError(result));
 
     const parsed = input.schema.safeParse(result.structured_output);
@@ -112,4 +153,34 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
   } finally {
     clearTimeout(timeout);
   }
+}
+
+// An input stream that never yields keeps the session open without sending a prompt.
+async function* noMessages(signal: AbortSignal): AsyncIterable<SDKUserMessage> {
+  await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
+}
+
+// Opens a session that sends no prompt, for reading account and model information.
+export async function withIdleSession<T>(task: (session: Query) => Promise<T>): Promise<T> {
+  const abortController = new AbortController();
+  const timeout = setTimeout(() => abortController.abort(), IDLE_SESSION_TIMEOUT_MS);
+  const session = query({
+    prompt: noMessages(abortController.signal),
+    options: { settingSources: [], strictMcpConfig: true, persistSession: false, abortController },
+  });
+  try {
+    return await task(session);
+  } finally {
+    clearTimeout(timeout);
+    abortController.abort();
+    session.close();
+  }
+}
+
+// Returns the lowest effort level the model supports, or null if it does not support effort.
+export async function lowestEffort(model: string): Promise<EffortLevel | null> {
+  const models = await withIdleSession((session) => session.supportedModels());
+  const info = models.find((entry) => entry.value === model || entry.resolvedModel === model);
+  if (!info?.supportsEffort) return null;
+  return info.supportedEffortLevels?.[0] ?? "low";
 }

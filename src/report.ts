@@ -10,9 +10,11 @@ export type ReportInput = {
   intentError?: string;
   reviewerResults: readonly ReviewerResult[];
   compile: CompileResult;
+  debug?: boolean;
 };
 
 const DELIBERATION_STATUS = "not deliberated";
+const DEBUG_NOTICE = "**Debug run: Haiku at the lowest effort. Not a real review.**";
 
 export function renderReport(input: ReportInput): string {
   const { prepared, reviewerResults, compile } = input;
@@ -25,6 +27,7 @@ export function renderReport(input: ReportInput): string {
     "",
     `Reviewed ${refs.currentBranch} (${short(refs.currentCommit)}) against ${refs.baseBranch} (merge base ${short(refs.mergeBase)}).`,
     `${prepared.changedFiles.length} changed files, ${prepared.commits.length} commits.`,
+    ...(input.debug ? ["", DEBUG_NOTICE] : []),
     "",
     "## Assessment",
     "",

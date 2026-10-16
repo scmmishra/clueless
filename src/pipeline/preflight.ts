@@ -1,12 +1,10 @@
-import { query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { withIdleSession } from "../agent.ts";
 
 export type Prerequisite = {
   name: string;
   fix: string;
   check: () => Promise<boolean>;
 };
-
-const AUTH_CHECK_TIMEOUT_MS = 30_000;
 
 export class MissingPrerequisiteError extends Error {
   constructor(readonly prerequisite: Prerequisite) {
@@ -24,29 +22,14 @@ async function gitInstalled(): Promise<boolean> {
   }
 }
 
-// An input stream that never yields keeps the session open without sending a prompt.
-async function* noMessages(signal: AbortSignal): AsyncIterable<SDKUserMessage> {
-  await new Promise((resolve) => signal.addEventListener("abort", resolve, { once: true }));
-}
-
 async function claudeLoggedIn(): Promise<boolean> {
-  const abortController = new AbortController();
-  const timeout = setTimeout(() => abortController.abort(), AUTH_CHECK_TIMEOUT_MS);
-  const session = query({
-    prompt: noMessages(abortController.signal),
-    options: { settingSources: [], strictMcpConfig: true, persistSession: false, abortController },
-  });
   try {
-    const account = await session.accountInfo();
+    const account = await withIdleSession((session) => session.accountInfo());
     if (account.apiProvider && account.apiProvider !== "firstParty") return true;
     if (account.email || account.subscriptionType) return true;
     return [account.tokenSource, account.apiKeySource].some((source) => source && source !== "none");
   } catch {
     return false;
-  } finally {
-    clearTimeout(timeout);
-    abortController.abort();
-    session.close();
   }
 }
 

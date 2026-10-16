@@ -1,4 +1,4 @@
-import { runSession, type SessionLimits } from "../agent.ts";
+import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { loadReviewerPrompt, type ReviewerPromptSource } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
 import { describeChange, describeIntent } from "./context.ts";
@@ -29,6 +29,7 @@ export type ReviewerResult =
 export type RunReviewersOptions = {
   reviewers?: readonly SkillReviewer[];
   intent?: IntentBrief;
+  profile?: SessionProfile;
   concurrency?: number;
   onProgress?: (message: string) => void;
 };
@@ -68,13 +69,16 @@ export async function runSkillReviewer(
   reviewer: SkillReviewer,
   prepared: PreparedReview,
   intent?: IntentBrief,
+  profile?: SessionProfile,
 ): Promise<ReviewerResult> {
   const { output, costUsd } = await runSession({
+    name: reviewer.id,
     systemPrompt: await loadReviewerPrompt(reviewer),
     prompt: reviewRequest(reviewer, prepared, intent),
     schema: ReviewerOutputSchema,
     effort: "high",
     limits: REVIEWER_LIMITS,
+    profile,
     readableDir: prepared.snapshot.dir,
   });
   const findings = output.findings.map((finding, index) => ({
@@ -94,7 +98,7 @@ export async function runSkillReviewers(
   return mapWithConcurrency(reviewers, concurrency, async (reviewer) => {
     options.onProgress?.(`Reviewing with ${reviewer.name}`);
     try {
-      const result = await runSkillReviewer(reviewer, prepared, options.intent);
+      const result = await runSkillReviewer(reviewer, prepared, options.intent, options.profile);
       options.onProgress?.(`${reviewer.name} finished with ${result.status === "completed" ? result.findings.length : 0} findings`);
       return result;
     } catch (error) {

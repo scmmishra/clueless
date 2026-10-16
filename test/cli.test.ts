@@ -11,13 +11,14 @@ async function parseReview(args: string[]): Promise<ReviewOptions | undefined> {
 
 describe("clueless review arguments", () => {
   test("defaults current branch to HEAD and leaves base unset", async () => {
-    expect(await parseReview([])).toEqual({ currentBranch: "HEAD", baseBranch: undefined });
+    expect(await parseReview([])).toEqual({ currentBranch: "HEAD", baseBranch: undefined, debug: false });
   });
 
   test("accepts both branches", async () => {
     expect(await parseReview(["feature", "develop"])).toEqual({
       currentBranch: "feature",
       baseBranch: "develop",
+      debug: false,
     });
   });
 });
