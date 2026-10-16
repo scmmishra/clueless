@@ -1,13 +1,10 @@
-import { readdir, readFile } from "node:fs/promises";
-import { join, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { readPromptFiles } from "./prompt-files.ts" with { type: "macro" };
 
-// Resolved from this module, so prompts load from the installed package, not the cwd.
-export const PROMPTS_DIR = fileURLToPath(new URL("../prompts/", import.meta.url));
-export const REVIEWERS_DIR = join(PROMPTS_DIR, "reviewers");
-export const EXPERTS_DIR = join(PROMPTS_DIR, "experts");
-export const BASE_PROMPT_PATH = join(EXPERTS_DIR, "base.md");
-export const OUTPUT_CONTRACT_PATH = join(PROMPTS_DIR, "shared", "output-contract.md");
+// Inlined at build time. See src/prompt-files.ts.
+const PROMPT_FILES: Readonly<Record<string, string>> = readPromptFiles();
+
+export const BASE_PROMPT_FILE = "experts/base.md";
+export const OUTPUT_CONTRACT_FILE = "shared/output-contract.md";
 export const EXPERT_SYSTEM_FILE = "system.md";
 
 const PROMPT_FILE_EXTENSION = ".md";
@@ -20,8 +17,10 @@ export type SkillPromptSource = {
   entry: string;
 };
 
-export function skillPromptDir(id: string): string {
-  return join(REVIEWERS_DIR, id);
+function promptFile(path: string): string {
+  const content = PROMPT_FILES[path];
+  if (content === undefined) throw new Error(`Prompt file prompts/${path} is missing.`);
+  return content;
 }
 
 function isPromptFile(relativePath: string): boolean {
@@ -34,9 +33,12 @@ function compareCodePoints(a: string, b: string): number {
 }
 
 // Returns the entry file first, then the other prompt files in path order.
-export async function listSkillPromptFiles(source: SkillPromptSource): Promise<string[]> {
-  const entries = await readdir(skillPromptDir(source.id), { recursive: true });
-  const files = entries.map((entry) => entry.split(sep).join("/")).filter(isPromptFile);
+export function listSkillPromptFiles(source: SkillPromptSource): string[] {
+  const prefix = `reviewers/${source.id}/`;
+  const files = Object.keys(PROMPT_FILES)
+    .filter((path) => path.startsWith(prefix))
+    .map((path) => path.slice(prefix.length))
+    .filter(isPromptFile);
   if (!files.includes(source.entry)) {
     throw new Error(`Skill ${source.id} has no entry file ${source.entry}`);
   }
@@ -48,28 +50,25 @@ function renderPromptFile(path: string, content: string): string {
   return `<file path="${path}">\n${content.trimEnd()}\n</file>`;
 }
 
-export async function loadOutputContract(): Promise<string> {
-  return readFile(OUTPUT_CONTRACT_PATH, "utf8");
+export function loadOutputContract(): string {
+  return promptFile(OUTPUT_CONTRACT_FILE);
 }
 
 // The skill's entry file and the guides it references, then the output contract.
-export async function loadSkillPrompt(source: SkillPromptSource): Promise<string> {
-  const dir = skillPromptDir(source.id);
-  const files = await listSkillPromptFiles(source);
-  const sections = await Promise.all(
-    files.map(async (file) => renderPromptFile(file, await readFile(join(dir, file), "utf8"))),
+export function loadSkillPrompt(source: SkillPromptSource): string {
+  const sections = listSkillPromptFiles(source).map((file) =>
+    renderPromptFile(file, promptFile(`reviewers/${source.id}/${file}`)),
   );
-  const contract = await loadOutputContract();
-  return `${[...sections, contract.trimEnd()].join("\n\n")}\n`;
+  return `${[...sections, loadOutputContract().trimEnd()].join("\n\n")}\n`;
 }
 
-export async function loadExpertFile(expertId: string, file: string): Promise<string> {
-  return readFile(join(EXPERTS_DIR, expertId, file), "utf8");
+export function loadExpertFile(expertId: string, file: string): string {
+  return promptFile(`experts/${expertId}/${file}`);
 }
 
 // The shared base prompt, then the expert's own prompt, then the output contract when the session reports findings.
-export async function loadExpertPrompt(expertId: string, options: { withContract: boolean }): Promise<string> {
-  const parts = [await readFile(BASE_PROMPT_PATH, "utf8"), await loadExpertFile(expertId, EXPERT_SYSTEM_FILE)];
-  if (options.withContract) parts.push(await loadOutputContract());
+export function loadExpertPrompt(expertId: string, options: { withContract: boolean }): string {
+  const parts = [promptFile(BASE_PROMPT_FILE), loadExpertFile(expertId, EXPERT_SYSTEM_FILE)];
+  if (options.withContract) parts.push(loadOutputContract());
   return `${parts.map((part) => part.trimEnd()).join("\n\n")}\n`;
 }

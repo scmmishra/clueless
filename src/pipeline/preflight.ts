@@ -1,4 +1,5 @@
-import { withIdleSession } from "../agent.ts";
+import { claudeExecutable, withIdleSession } from "../agent.ts";
+import { BUILD_INFO } from "../build-info.ts";
 
 export type Prerequisite = {
   name: string;
@@ -39,6 +40,16 @@ export const PHASE_ONE_PREREQUISITES: readonly Prerequisite[] = [
     fix: "Install Git and make sure `git` is on your PATH.",
     check: gitInstalled,
   },
+  // Only the compiled binary depends on an installed Claude Code.
+  ...(BUILD_INFO
+    ? [
+        {
+          name: "Claude Code",
+          fix: "Install Claude Code and make sure `claude` is on your PATH.",
+          check: async () => claudeExecutable() !== undefined,
+        },
+      ]
+    : []),
   {
     name: "Claude Code login",
     fix: "Run `claude` once and log in, or set ANTHROPIC_API_KEY.",

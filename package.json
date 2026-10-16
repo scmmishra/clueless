@@ -12,6 +12,7 @@
     "prompts"
   ],
   "scripts": {
+    "build": "bun scripts/build.ts",
     "typecheck": "bun check",
     "test": "bun test"
   },

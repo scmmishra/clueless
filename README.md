@@ -2,6 +2,10 @@
 
 A code-review CLI that questions whether a branch takes the right implementation approach.
 
+## Build
+
+`bun run build` compiles Clueless into `dist/clueless-darwin-arm64`, one executable for Apple Silicon Macs. The prompts are inlined, so the binary runs without this repo. It needs Git and Claude Code installed, with `claude` on the PATH and logged in. `gh` is optional and is used to read the branch's pull request.
+
 ## History
 
 Clueless records every review in `~/.clueless/history.sqlite`. Each run stores the refs, the Clueless commit, every session's prompts, cost and token usage, each reviewer finding, the compiled groups, and the report. The file stays on your machine. It holds excerpts of the reviewed code.

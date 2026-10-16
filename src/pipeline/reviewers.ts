@@ -82,9 +82,9 @@ async function designBlind(
   if (!intent) throw new Error("needs an intent brief to design before it sees the branch");
   const { output } = await runSession({
     name: `${expert.id}:design`,
-    systemPrompt: await loadExpertPrompt(expert.id, { withContract: false }),
+    systemPrompt: loadExpertPrompt(expert.id, { withContract: false }),
     prompt: [
-      await loadExpertFile(expert.id, "turn-1.md"),
+      loadExpertFile(expert.id, "turn-1.md"),
       "",
       "Your working directory is the base code before the change. The branch and its diff are not available in this turn.",
       "Return your design in the design field.",
@@ -100,14 +100,14 @@ async function designBlind(
   return output.design;
 }
 
-function systemPrompt(reviewer: Reviewer): Promise<string> {
+function systemPrompt(reviewer: Reviewer): string {
   return reviewer.prompt.kind === "skill"
     ? loadSkillPrompt({ id: reviewer.id, entry: reviewer.prompt.entry })
     : loadExpertPrompt(reviewer.id, { withContract: true });
 }
 
-async function openingLines(reviewer: Reviewer, design: string | undefined): Promise<string[]> {
-  if (design) return [await loadExpertFile(reviewer.id, "turn-2.md"), "", "## Your turn 1 design", "", design];
+function openingLines(reviewer: Reviewer, design: string | undefined): string[] {
+  if (design) return [loadExpertFile(reviewer.id, "turn-2.md"), "", "## Your turn 1 design", "", design];
   if (reviewer.prompt.kind === "expert") return [`Review the change below as the ${reviewer.name} expert.`];
   return [
     `You are the ${reviewer.name} reviewer for Clueless. Review the change below using the guidance in your instructions.`,
@@ -115,13 +115,13 @@ async function openingLines(reviewer: Reviewer, design: string | undefined): Pro
   ];
 }
 
-async function reviewRequest(
+function reviewRequest(
   reviewer: Reviewer,
   prepared: PreparedReview,
   intent: IntentBrief | undefined,
   design: string | undefined,
-): Promise<string> {
-  const opening = await openingLines(reviewer, design);
+): string {
+  const opening = openingLines(reviewer, design);
   return [...opening, "", describeChange(prepared), "", describeIntent(intent)].join("\n");
 }
 
@@ -134,8 +134,8 @@ export async function runReviewer(
   const design = reviewer.blindFirst ? await designBlind(reviewer, prepared, intent, profile) : undefined;
   const { output } = await runSession({
     name: reviewer.id,
-    systemPrompt: await systemPrompt(reviewer),
-    prompt: await reviewRequest(reviewer, prepared, intent, design),
+    systemPrompt: systemPrompt(reviewer),
+    prompt: reviewRequest(reviewer, prepared, intent, design),
     schema: ReviewerOutputSchema,
     effort: "high",
     limits: REVIEWER_LIMITS,

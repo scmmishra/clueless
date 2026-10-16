@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionStats } from "./agent.ts";
+import { BUILD_INFO } from "./build-info.ts";
 import { git, GitError } from "./git.ts";
 import type { CompileResult } from "./pipeline/compile.ts";
 import { collectFindings } from "./pipeline/compile.ts";
@@ -112,8 +113,9 @@ function json(value: unknown): string | null {
   return value === undefined ? null : JSON.stringify(value);
 }
 
-// The commit of the Clueless checkout that ran the review. Null when Clueless is not run from a Git checkout.
+// The commit Clueless was built from, or the commit of the checkout it runs from. Null when neither is known.
 async function cluelessVersion(): Promise<CluelessVersion> {
+  if (BUILD_INFO) return BUILD_INFO;
   try {
     const commit = (await git(CLUELESS_ROOT, ["rev-parse", "HEAD"])).trim();
     const changes = await git(CLUELESS_ROOT, ["status", "--porcelain", "--untracked-files=no"]);

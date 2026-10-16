@@ -3,14 +3,17 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { REVIEWERS, type Reviewer } from "../src/pipeline/reviewers.ts";
 import {
-  BASE_PROMPT_PATH,
+  BASE_PROMPT_FILE,
   listSkillPromptFiles,
   loadExpertFile,
   loadExpertPrompt,
   loadOutputContract,
   loadSkillPrompt,
-  REVIEWERS_DIR,
 } from "../src/prompts.ts";
+
+// The tests read the prompt files from disk to check the copies inlined into src/prompts.ts.
+const PROMPTS_DIR = join(import.meta.dir, "..", "prompts");
+const REVIEWERS_DIR = join(PROMPTS_DIR, "reviewers");
 
 const HEADER_PATTERN =
   /^<!--\nSource: https:\/\/github\.com\/\S+ @ [0-9a-f]{40}\nLicense: \S+, see prompts\/THIRD_PARTY_NOTICES\.md\nChanges: .+\n-->\n/;
@@ -62,7 +65,7 @@ describe("expert prompts", () => {
   for (const expert of experts) {
     test(`${expert.id} prompt is the base prompt, then the expert prompt, then the output contract`, async () => {
       const prompt = await loadExpertPrompt(expert.id, { withContract: true });
-      const base = await readFile(BASE_PROMPT_PATH, "utf8");
+      const base = await readFile(join(PROMPTS_DIR, BASE_PROMPT_FILE), "utf8");
       const own = await loadExpertFile(expert.id, "system.md");
       const contract = await loadOutputContract();
       expect(prompt.startsWith(base.trimEnd())).toBe(true);

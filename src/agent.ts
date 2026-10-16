@@ -9,12 +9,19 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
+import { BUILD_INFO } from "./build-info.ts";
 
 export const OPUS_MODEL = "claude-opus-5-5";
 export const HAIKU_MODEL = "claude-haiku-5-5";
 export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
 
 const IDLE_SESSION_TIMEOUT_MS = 30_000;
+
+// The compiled binary cannot start the SDK's own Claude Code executable, so it uses the one on PATH.
+// From source, the SDK finds its own.
+export function claudeExecutable(): string | undefined {
+  return BUILD_INFO ? (Bun.which("claude") ?? undefined) : undefined;
+}
 
 export type SessionLimits = {
   maxTurns: number;
@@ -118,6 +125,7 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
       options: {
         model: profile.model,
         effort,
+        pathToClaudeCodeExecutable: claudeExecutable(),
         systemPrompt: input.systemPrompt,
         cwd: input.readableDir,
         tools,
@@ -180,7 +188,13 @@ export async function withIdleSession<T>(task: (session: Query) => Promise<T>): 
   const timeout = setTimeout(() => abortController.abort(), IDLE_SESSION_TIMEOUT_MS);
   const session = query({
     prompt: noMessages(abortController.signal),
-    options: { settingSources: [], strictMcpConfig: true, persistSession: false, abortController },
+    options: {
+      settingSources: [],
+      strictMcpConfig: true,
+      persistSession: false,
+      abortController,
+      pathToClaudeCodeExecutable: claudeExecutable(),
+    },
   });
   try {
     return await task(session);
