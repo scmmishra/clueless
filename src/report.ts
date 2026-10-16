@@ -1,38 +1,93 @@
-import type { CompiledFindings } from "./schema.ts";
+import type { CompileResult } from "./pipeline/compile.ts";
+import { collectFindings } from "./pipeline/compile.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult } from "./pipeline/reviewers.ts";
+import type { CompiledGroup, Finding, IntentBrief } from "./schema.ts";
 
 export type ReportInput = {
   prepared: PreparedReview;
+  intent?: IntentBrief;
+  intentError?: string;
   reviewerResults: readonly ReviewerResult[];
-  compiled: CompiledFindings;
+  compile: CompileResult;
 };
 
-export function renderReport({ prepared, reviewerResults, compiled }: ReportInput): string {
+const DELIBERATION_STATUS = "not deliberated";
+
+export function renderReport(input: ReportInput): string {
+  const { prepared, reviewerResults, compile } = input;
   const { refs } = prepared;
+  const findingsById = new Map(collectFindings(reviewerResults).map((finding) => [finding.id, finding]));
+  const groups = compile.compiled.groups;
+
   const lines = [
-    "# clueless review",
+    "# Clueless review",
     "",
-    `Reviewed ${refs.currentBranch} (${refs.currentCommit.slice(0, 7)}) against ${refs.baseBranch} (merge base ${refs.mergeBase.slice(0, 7)}).`,
+    `Reviewed ${refs.currentBranch} (${short(refs.currentCommit)}) against ${refs.baseBranch} (merge base ${short(refs.mergeBase)}).`,
+    `${prepared.changedFiles.length} changed files, ${prepared.commits.length} commits.`,
     "",
-    "## Excluded changed files",
-    ...listOrNone(prepared.excludedChangedFiles.map((entry) => `${entry.path} (${entry.reason})`)),
+    "## Assessment",
     "",
-    "## Reviewers",
-    ...reviewerResults.map((result) =>
-      result.status === "completed"
-        ? `- ${result.reviewerId}: completed, ${result.findings.length} findings`
-        : `- ${result.reviewerId}: failed, ${result.error}`,
-    ),
+    ...(input.intent ? [`Intent: ${input.intent.summary}`, ""] : []),
+    groups.length === 0
+      ? "No findings. This does not prove the approach is the best one."
+      : `${groups.length} findings. Findings are ${DELIBERATION_STATUS}: no second model has checked them yet.`,
     "",
-    "## Findings",
-    ...listOrNone(
-      compiled.groups.map(
-        (group) => `${group.summary} (sources: ${group.sourceFindingIds.join(", ")})`,
-      ),
-    ),
   ];
-  return `${lines.join("\n")}\n`;
+
+  if (groups.length > 0) {
+    lines.push("## Findings", "");
+    groups.forEach((group, index) => lines.push(...renderGroup(group, index + 1, findingsById), ""));
+  }
+
+  lines.push("## Limitations", "", ...listOrNone(limitations(input)), "");
+  lines.push("## Reviewers", "", ...reviewerResults.map(renderReviewer), "");
+  return `${lines.join("\n").trimEnd()}\n`;
+}
+
+function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {
+  const sources = group.sourceFindingIds.flatMap((id) => findingsById.get(id) ?? []);
+  const first = sources[0];
+  const reviewers = [...new Set(sources.map((finding) => finding.reviewerId))];
+
+  const lines = [`### ${number}. [${group.priority}] ${group.summary}`, "", `Raised by: ${reviewers.join(", ")}`];
+  if (first) lines.push(`Decision: ${first.challengedDecision}`);
+  lines.push("Evidence:");
+  for (const finding of sources) {
+    lines.push(`- ${finding.file}:${finding.lines.start}-${finding.lines.end}: ${finding.evidence}`);
+  }
+  if (first) lines.push(`Consequence: ${first.consequence}`);
+  lines.push(group.remedies.length > 1 ? "Alternatives:" : "Alternative:");
+  lines.push(...group.remedies.map((remedy) => `- ${remedy}`));
+  if (first) lines.push(`Tradeoff: ${first.tradeoff}`);
+  if (group.contradictions.length > 0) {
+    lines.push("Contradictions:", ...group.contradictions.map((item) => `- ${item}`));
+  }
+  lines.push(`Deliberation: ${DELIBERATION_STATUS}`);
+  return lines;
+}
+
+function limitations(input: ReportInput): string[] {
+  const items: string[] = [];
+  for (const result of input.reviewerResults) {
+    if (result.status === "failed") items.push(`Reviewer ${result.reviewerId} failed: ${result.error}`);
+  }
+  if (input.intentError) items.push(`Intent brief failed, reviewers worked without it: ${input.intentError}`);
+  if (input.compile.error) items.push(`Compile failed, findings are not grouped: ${input.compile.error}`);
+  for (const entry of input.prepared.excludedChangedFiles) {
+    items.push(`Not reviewed: ${entry.path} (${entry.reason})`);
+  }
+  return items;
+}
+
+function renderReviewer(result: ReviewerResult): string {
+  if (result.status === "failed") return `- ${result.reviewerId}: failed`;
+  const cost = result.costUsd === undefined ? "" : `, about $${result.costUsd.toFixed(2)}`;
+  return `- ${result.reviewerId}: ${result.findings.length} findings${cost}`;
+}
+
+function short(sha: string): string {
+  return sha.slice(0, 7);
 }
 
 function listOrNone(items: readonly string[]): string[] {

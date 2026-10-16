@@ -1,10 +1,12 @@
 #!/usr/bin/env bun
 import { Command } from "commander";
 import { compileFindings } from "./pipeline/compile.ts";
+import { inferIntent } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeSnapshot } from "./pipeline/prepare.ts";
 import { runSkillReviewers } from "./pipeline/reviewers.ts";
 import { renderReport } from "./report.ts";
+import type { IntentBrief } from "./schema.ts";
 
 export type ReviewOptions = {
   currentBranch: string;
@@ -39,10 +41,26 @@ export async function runReview(options: ReviewOptions): Promise<void> {
   progress("Preparing snapshot");
   const prepared = await prepare({ repoPath: process.cwd(), ...options });
   try {
-    const reviewerResults = await runSkillReviewers(prepared, { onProgress: progress });
+    if (prepared.changedFiles.length === 0) {
+      const { currentBranch, baseBranch } = prepared.refs;
+      process.stdout.write(`No reviewable committed changes between ${currentBranch} and ${baseBranch}.\n`);
+      return;
+    }
+
+    progress("Inferring intent");
+    let intent: IntentBrief | undefined;
+    let intentError: string | undefined;
+    try {
+      intent = await inferIntent(prepared);
+    } catch (error) {
+      intentError = error instanceof Error ? error.message : String(error);
+      progress("Intent brief failed, continuing without it");
+    }
+
+    const reviewerResults = await runSkillReviewers(prepared, { intent, onProgress: progress });
     progress("Compiling findings");
-    const compiled = await compileFindings(reviewerResults);
-    process.stdout.write(renderReport({ prepared, reviewerResults, compiled }));
+    const compile = await compileFindings(reviewerResults);
+    process.stdout.write(renderReport({ prepared, intent, intentError, reviewerResults, compile }));
   } finally {
     await removeSnapshot(prepared.snapshot);
   }

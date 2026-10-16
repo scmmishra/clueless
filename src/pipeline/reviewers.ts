@@ -1,8 +1,11 @@
-import type { ReviewerPromptSource } from "../prompts.ts";
-import type { Finding } from "../schema.ts";
+import { runSession, type SessionLimits } from "../agent.ts";
+import { loadReviewerPrompt, type ReviewerPromptSource } from "../prompts.ts";
+import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
+import { describeChange, describeIntent } from "./context.ts";
 import type { PreparedReview } from "./prepare.ts";
 
 export const DEFAULT_REVIEWER_CONCURRENCY = 3;
+const REVIEWER_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
 
 // The prompt for a reviewer lives in prompts/reviewers/<id>/. `entry` is the skill entry
 // file, relative to that directory. See src/prompts.ts.
@@ -20,11 +23,12 @@ export const SKILL_REVIEWERS: readonly SkillReviewer[] = [
 ];
 
 export type ReviewerResult =
-  | { reviewerId: string; status: "completed"; findings: Finding[] }
+  | { reviewerId: string; status: "completed"; findings: Finding[]; costUsd?: number }
   | { reviewerId: string; status: "failed"; error: string };
 
 export type RunReviewersOptions = {
   reviewers?: readonly SkillReviewer[];
+  intent?: IntentBrief;
   concurrency?: number;
   onProgress?: (message: string) => void;
 };
@@ -49,12 +53,36 @@ export async function mapWithConcurrency<T, R>(
   return results;
 }
 
-// Stub: returns no findings. Does not start an Agent SDK session.
+function reviewRequest(reviewer: SkillReviewer, prepared: PreparedReview, intent?: IntentBrief): string {
+  return [
+    `You are the ${reviewer.name} reviewer for Clueless. Review the change below using the guidance in your instructions.`,
+    "Question whether the implementation takes the right approach. Explore the snapshot to find existing code the change could reuse.",
+    "",
+    describeChange(prepared),
+    "",
+    describeIntent(intent),
+  ].join("\n");
+}
+
 export async function runSkillReviewer(
   reviewer: SkillReviewer,
-  _prepared: PreparedReview,
+  prepared: PreparedReview,
+  intent?: IntentBrief,
 ): Promise<ReviewerResult> {
-  return { reviewerId: reviewer.id, status: "completed", findings: [] };
+  const { output, costUsd } = await runSession({
+    systemPrompt: await loadReviewerPrompt(reviewer),
+    prompt: reviewRequest(reviewer, prepared, intent),
+    schema: ReviewerOutputSchema,
+    effort: "high",
+    limits: REVIEWER_LIMITS,
+    readableDir: prepared.snapshot.dir,
+  });
+  const findings = output.findings.map((finding, index) => ({
+    ...finding,
+    id: `${reviewer.id}-${index + 1}`,
+    reviewerId: reviewer.id,
+  }));
+  return { reviewerId: reviewer.id, status: "completed", findings, costUsd };
 }
 
 export async function runSkillReviewers(
@@ -66,8 +94,11 @@ export async function runSkillReviewers(
   return mapWithConcurrency(reviewers, concurrency, async (reviewer) => {
     options.onProgress?.(`Reviewing with ${reviewer.name}`);
     try {
-      return await runSkillReviewer(reviewer, prepared);
+      const result = await runSkillReviewer(reviewer, prepared, options.intent);
+      options.onProgress?.(`${reviewer.name} finished with ${result.status === "completed" ? result.findings.length : 0} findings`);
+      return result;
     } catch (error) {
+      options.onProgress?.(`${reviewer.name} failed`);
       return {
         reviewerId: reviewer.id,
         status: "failed",

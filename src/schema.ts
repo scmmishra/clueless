@@ -23,12 +23,18 @@ export const FindingSchema = z.object({
   tradeoff: z.string().min(1),
 });
 
+// What a reviewer session returns. Clueless assigns id and reviewerId afterwards.
+export const ReviewerFindingSchema = FindingSchema.omit({ id: true, reviewerId: true });
+
 export const ReviewerOutputSchema = z.object({
-  findings: z.array(FindingSchema),
+  findings: z.array(ReviewerFindingSchema),
 });
+
+export const PrioritySchema = z.enum(["high", "medium", "low"]);
 
 export const CompiledGroupSchema = z.object({
   id: z.string().min(1),
+  priority: PrioritySchema,
   summary: z.string().min(1),
   sourceFindingIds: z.array(z.string().min(1)).min(1),
   remedies: z.array(z.string().min(1)),
@@ -39,7 +45,16 @@ export const CompiledFindingsSchema = z.object({
   groups: z.array(CompiledGroupSchema),
 });
 
+export const IntentBriefSchema = z.object({
+  summary: z.string().min(1),
+  intendedBehaviour: z.array(z.string().min(1)),
+  assumptions: z.array(z.string().min(1)),
+});
+
 export type LineRange = z.infer<typeof LineRangeSchema>;
+export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
+export type Priority = z.infer<typeof PrioritySchema>;
+export type IntentBrief = z.infer<typeof IntentBriefSchema>;
 export type Finding = z.infer<typeof FindingSchema>;
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 export type CompiledGroup = z.infer<typeof CompiledGroupSchema>;

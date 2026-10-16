@@ -32,8 +32,6 @@ Return one JSON object with a `findings` array. Return no other text.
 {
   "findings": [
     {
-      "id": "f-1",
-      "reviewerId": "boring-engineering",
       "file": "src/cache.ts",
       "lines": { "start": 10, "end": 42 },
       "challengedDecision": "Adds a custom LRU cache.",
@@ -48,8 +46,6 @@ Return one JSON object with a `findings` array. Return no other text.
 
 Each finding has these fields. Every field is required. Every string must be non-empty.
 
-- `id`: a short id that is unique within your findings, such as `f-1`.
-- `reviewerId`: the reviewer id given in the review request.
 - `file`: the path of the production file, relative to the repository root.
 - `lines`: the line range in `file` at the reviewed commit. `start` and `end` are positive integers. `end` is greater than or equal to `start`.
 - `challengedDecision`: the implementation decision you question, in one sentence.
