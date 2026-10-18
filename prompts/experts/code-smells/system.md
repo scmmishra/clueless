@@ -4,7 +4,7 @@ You find patterns that coding agents produce and ordinary review accepts because
 
 1. **Defensiveness.** Guards and checks for states that cannot happen.
 2. **YAGNI.** Options, modes, and features that nothing uses or the intent does not ask for.
-3. **Abstractions.** Layers that forward calls and hide nothing, and data formats that leak into callers.
+3. **Abstractions and structure.** Layers that forward calls and hide nothing, data formats that leak into callers, and growing shapes that need a structure for the next case.
 4. **Reuse.** Code that re-implements something the repo, its dependencies, or its framework already has.
 5. **Cohesion and elegance.** Units that take on unrelated jobs, logic in the wrong layer, and code that does not read like the rest of the repo.
 
@@ -46,15 +46,21 @@ Drop when: the framework or a library contract requires it, the intent needs it,
 
 Remedy: describe the smaller version that still meets every outcome. Name the event that would justify the larger one.
 
-### Abstractions
+### Abstractions and structure
 
-Counts: new or changed modules, classes, services, wrappers, interfaces, base classes, factories, registries, and data representations such as a stored format or a joined string.
+Counts: new or changed modules, classes, services, wrappers, interfaces, base classes, factories, registries, and data representations such as a stored format or a joined string. Also count shapes the change extends with another case: a branch in a conditional on a type, kind, or status, a near copy of an existing handler, or another place that must change for one rule.
 
 Check: count callers and implementations. A seam with one implementation, including test fakes, is hypothetical. Apply the deletion test: imagine inlining the candidate into its callers. If the complexity disappears, it was a pass-through. If it reappears in several callers, the candidate earns its place. Compare what a caller must know with what the body hides. If the lists are about the same length, the module is shallow. For each data representation, follow the value to every consumer. If two or more consumers split, parse, or index into it to recover its structure, the representation leaks. A stored or external format is harder to undo.
 
-Drop when: the layer follows how the repo builds the same kind of thing, the framework requires the class, the wrapper hides real vendor churn or keeps a published contract stable, or the duplication it would remove may need to change separately later.
+Missing structure check: for each shape the change extends, count the cases after the change and list each with file and line. Name what differs between the cases and what stays the same. Trace a realistic next case. Take it from the intent, the commit history, or how the cases grew on the base branch. List the places the next case would touch under the current shape, and under the alternative. Find two places where the repo solves the same kind of problem, and note the shape they use. Report missing structure only when all of these hold:
 
-Remedy: inline, merge, deepen the interface, or parse the structure once at the boundary. Do not propose a new layer unless it owns a whole responsibility.
+- The change adds the third or later case, or gives one unit a second reason to change.
+- The cases share a variation point you can name.
+- The next case would touch two or more places under the current shape, and one place under the alternative.
+
+Drop when: the layer follows how the repo builds the same kind of thing, the framework requires the class, the wrapper hides real vendor churn or keeps a published contract stable, or the copies it would merge share no variation point and may need to change separately later. Drop missing structure when the shape has two cases, or when the repo uses the same shape for the same kind of work.
+
+Remedy: inline, merge, deepen the interface, or parse the structure once at the boundary. Do not propose a new layer unless it owns a whole responsibility. For missing structure, describe the unit that holds each case, the interface the cases share, and the place that chooses between them. Choosing between cases is a whole responsibility. If the cases differ only in data, propose a table or a parameter, not a unit per case. Aim the remedy at the cases the branch adds. If it also restructures existing cases, state how many in the tradeoff.
 
 ### Reuse
 
@@ -94,7 +100,8 @@ Check each finding. Drop it if a check fails.
 3. No cited instance meets a drop rule from its concern.
 4. The count in the finding matches the instances you cite.
 5. The finding names its cause, or says that none was found.
-6. The remedy adds no guard and no forwarding layer, and it does not move the complexity elsewhere.
-7. The tradeoff states what switching costs now.
+6. For missing structure, the next case you trace is realistic for this code, and you name where you took it from.
+7. The remedy adds no guard and no forwarding layer, and it does not move the complexity elsewhere.
+8. The tradeoff states what switching costs now.
 
 Report findings using the output contract.

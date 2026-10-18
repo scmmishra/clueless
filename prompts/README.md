@@ -5,7 +5,7 @@ Clueless runs nine reviewers from one queue, at most seven at a time. One compil
 ## Reviewers
 
 - Six bundled skills in `reviewers/<id>/`. Each is a pinned copy of an upstream skill, edited to be review-only. Every copied file starts with a header that names its source, commit, license, and changes.
-- The AI code-smells reviewer in `experts/code-smells/`. It is Clueless's own prompt and covers defensiveness, YAGNI, abstractions, reuse, and cohesion.
+- The AI code-smells reviewer in `experts/code-smells/`. It is Clueless's own prompt and covers defensiveness, YAGNI, abstractions and missing structure, reuse, and cohesion.
 - `experts/a1-alternatives/` designs from the intent and the merge base before it sees the branch (`turn-1.md`), then compares the branch with that design (`turn-2.md`).
 - `experts/a2-failure-modes/` runs a design-level pre-mortem.
 
