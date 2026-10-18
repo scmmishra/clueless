@@ -1,6 +1,6 @@
 # Acknowledgements
 
-Clueless bundles pinned copies of these projects as skill reviewer prompts. See [prompts/THIRD_PARTY_NOTICES.md](prompts/THIRD_PARTY_NOTICES.md) for licenses, copyright lines, and pinned commits.
+Clueless's specialist prompts take their review rules from these skills. Earlier versions bundled pinned copies of them.
 
 - [brooks-lint](https://github.com/hyhmrright/brooks-lint) by hyhmrright. Decay risks such as change propagation and dependency disorder.
 - [Software Design Agent Skill](https://github.com/lukeramsden/software-design-agent-skill) by Luke Ramsden. A summary of John Ousterhout's *A Philosophy of Software Design*: module depth, information leakage, and layering.

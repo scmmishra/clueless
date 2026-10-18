@@ -62,7 +62,7 @@ Drop a finding if any answer is no.
 - Does the alternative meet every requirement?
 - Does it state the cost of switching now?
 - Are assumptions and unread library behaviour labeled?
-- Is it outside the scope of A2 and the C experts?
+- Is it outside the scope of the failure-modes specialist and the code-level specialists?
 - Did you read the cited lines in the file at the branch tip?
 
 Report findings using the output contract.

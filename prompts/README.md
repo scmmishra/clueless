@@ -4,23 +4,28 @@ Clueless runs nine reviewers from one queue, at most seven at a time. One compil
 
 ## Reviewers
 
-- Six bundled skills in `reviewers/<id>/`. Each is a pinned copy of an upstream skill, edited to be review-only. Every copied file starts with a header that names its source, commit, license, and changes.
-- The AI code-smells reviewer in `experts/code-smells/`. It is Clueless's own prompt and covers defensiveness, YAGNI, abstractions and missing structure, reuse, and cohesion.
-- `experts/a1-alternatives/` designs from the intent and the merge base before it sees the branch (`turn-1.md`), then compares the branch with that design (`turn-2.md`).
-- `experts/a2-failure-modes/` runs a design-level pre-mortem.
+Each reviewer owns one concern and has its own folder in `experts/<id>/`.
+
+- `a1-alternatives/` designs from the intent and the merge base before it sees the branch (`turn-1.md`), then compares the branch with that design (`turn-2.md`).
+- `a2-failure-modes/` runs a design-level pre-mortem.
+- `intent-fit/` checks that the change does what the intent asks, and nothing beside it.
+- `abstraction/` judges whether each unit pays for itself, and whether a growing shape needs one.
+- `boundaries/` judges where code lives and what it depends on and knows about.
+- `reuse/` finds code the repo, its dependencies, or the platform already has.
+- `defensiveness/` judges guards, rescues, and error handling.
+- `contracts/` judges what the change exposes to other code, systems, and stored data.
+- `readability/` reports repeated departures from the repo's own style.
+
+The specialist prompts take their rules from an inventory of the review skills listed in `ACKNOWLEDGEMENTS.md`, with conflicts between the skills settled.
 
 ## Shared files
 
 - `experts/base.md` is the base prompt for Clueless's own prompts. It explains the four review levels and the review philosophy.
 - `shared/output-contract.md` sets the finding format. Every session that reports findings gets it last.
-- `THIRD_PARTY_NOTICES.md` lists each source repository, its pinned commit, its copyright line, and its full license text.
 
 ## How a prompt is built
 
-`src/prompts.ts` builds the prompts.
-
-- A skill prompt is the skill's entry file, then the other Markdown files in path order, then the output contract. License files are skipped.
-- An expert prompt is `experts/base.md`, then the expert's `system.md`, then the output contract.
+`src/prompts.ts` builds each prompt from `experts/base.md`, then the reviewer's `system.md`, then the output contract. The prompt text is inlined at build time, so the binary needs no prompts folder.
 
 ## Editing rules
 

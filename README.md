@@ -18,7 +18,7 @@ Run it again to update. It installs to `~/.local/bin` unless you set `CLUELESS_I
 
 1. Exports the branch and its merge base into read-only snapshots.
 2. States the change's intent, from the pull request or `--intent`.
-3. Runs nine independent reviewers: six published review skills, an AI code-smells reviewer, one that designs its own approach before comparing, and a failure-mode pre-mortem.
+3. Runs nine independent specialists, each with one concern: intent fit, abstraction, boundaries, reuse, defensiveness, contracts, readability, one that designs its own approach before comparing, and a failure-mode pre-mortem.
 4. Groups their findings and prints a Markdown report.
 
 Treat findings as questions, not verdicts. No second model has checked them yet.
@@ -42,4 +42,4 @@ Every run is recorded in `~/.clueless/history.sqlite`.
 
 `bun run build` compiles `dist/clueless-darwin-arm64`. Bump the version in `package.json` and push to `main` to publish a release.
 
-See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) for the skills and techniques Clueless builds on.
+See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) for the skills and techniques the specialists build on.

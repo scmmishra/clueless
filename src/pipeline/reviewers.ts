@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
-import { loadExpertFile, loadExpertPrompt, loadSkillPrompt } from "../prompts.ts";
+import { loadExpertFile, loadExpertPrompt } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
 import { describeChange, describeIntent } from "./context.ts";
 import { checkLocation } from "./locations.ts";
@@ -9,12 +9,10 @@ import type { PreparedReview } from "./prepare.ts";
 const REVIEWER_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
 const DESIGN_LIMITS: SessionLimits = { maxTurns: 40, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
 
-// A skill reviewer reads a bundled skill from prompts/reviewers/<id>/.
-// An expert reads our own prompt from prompts/experts/<id>/. See src/prompts.ts.
+// Each reviewer reads its prompt from prompts/experts/<id>/. See src/prompts.ts.
 export type Reviewer = {
   id: string;
   name: string;
-  prompt: { kind: "skill"; entry: string } | { kind: "expert" };
   // Designs its own approach from the intent and the base code before it sees the branch.
   blindFirst?: boolean;
 };
@@ -22,15 +20,15 @@ export type Reviewer = {
 // Ordered slowest first, so the reviewers that wait for a free slot are the quick ones.
 // Each specialist owns one concern. See prompts/experts/<id>/system.md.
 export const REVIEWERS: readonly Reviewer[] = [
-  { id: "a1-alternatives", name: "Alternatives", prompt: { kind: "expert" }, blindFirst: true },
-  { id: "a2-failure-modes", name: "Failure modes", prompt: { kind: "expert" } },
-  { id: "boundaries", name: "Boundaries", prompt: { kind: "expert" } },
-  { id: "abstraction", name: "Abstraction", prompt: { kind: "expert" } },
-  { id: "intent-fit", name: "Intent fit", prompt: { kind: "expert" } },
-  { id: "defensiveness", name: "Defensiveness", prompt: { kind: "expert" } },
-  { id: "contracts", name: "Contracts", prompt: { kind: "expert" } },
-  { id: "reuse", name: "Reuse", prompt: { kind: "expert" } },
-  { id: "readability", name: "Readability", prompt: { kind: "expert" } },
+  { id: "a1-alternatives", name: "Alternatives", blindFirst: true },
+  { id: "a2-failure-modes", name: "Failure modes" },
+  { id: "boundaries", name: "Boundaries" },
+  { id: "abstraction", name: "Abstraction" },
+  { id: "intent-fit", name: "Intent fit" },
+  { id: "defensiveness", name: "Defensiveness" },
+  { id: "contracts", name: "Contracts" },
+  { id: "reuse", name: "Reuse" },
+  { id: "readability", name: "Readability" },
 ];
 
 // At most this many reviewers run at once, to stay under rate limits.
@@ -97,19 +95,9 @@ async function designBlind(
   return output.design;
 }
 
-function systemPrompt(reviewer: Reviewer): string {
-  return reviewer.prompt.kind === "skill"
-    ? loadSkillPrompt({ id: reviewer.id, entry: reviewer.prompt.entry })
-    : loadExpertPrompt(reviewer.id, { withContract: true });
-}
-
 function openingLines(reviewer: Reviewer, design: string | undefined): string[] {
   if (design) return [loadExpertFile(reviewer.id, "turn-2.md"), "", "## Your turn 1 design", "", design];
-  if (reviewer.prompt.kind === "expert") return [`Review the change below as the ${reviewer.name} expert.`];
-  return [
-    `You are the ${reviewer.name} reviewer for Clueless. Review the change below using the guidance in your instructions.`,
-    "Question whether the implementation takes the right approach. Explore the snapshot to find existing code the change could reuse.",
-  ];
+  return [`Review the change below as the ${reviewer.name} specialist.`];
 }
 
 function reviewRequest(
@@ -131,7 +119,7 @@ export async function runReviewer(
   const design = reviewer.blindFirst ? await designBlind(reviewer, prepared, intent, profile) : undefined;
   const { output } = await runSession({
     name: reviewer.id,
-    systemPrompt: systemPrompt(reviewer),
+    systemPrompt: loadExpertPrompt(reviewer.id, { withContract: true }),
     prompt: reviewRequest(reviewer, prepared, intent, design),
     schema: ReviewerOutputSchema,
     effort: "high",

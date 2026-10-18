@@ -1,8 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, sep } from "node:path";
 
-// Folders under prompts/ that sessions read. The READMEs and notices next to them are not prompt text.
-const PROMPT_FOLDERS = ["reviewers", "experts", "shared"];
+// Folders under prompts/ that sessions read. The README next to them is not prompt text.
+const PROMPT_FOLDERS = ["experts", "shared"];
 
 // Runs as a Bun macro, so the prompt text is inlined at build time and the compiled binary needs no prompts folder.
 // Keys are paths relative to prompts/, with forward slashes.
