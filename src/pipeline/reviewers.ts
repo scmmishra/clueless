@@ -20,20 +20,17 @@ export type Reviewer = {
 };
 
 // Ordered slowest first, so the reviewers that wait for a free slot are the quick ones.
+// Each specialist owns one concern. See prompts/experts/<id>/system.md.
 export const REVIEWERS: readonly Reviewer[] = [
   { id: "a1-alternatives", name: "Alternatives", prompt: { kind: "expert" }, blindFirst: true },
-  { id: "97", name: "97", prompt: { kind: "skill", entry: "skills/using-97/SKILL.md" } },
   { id: "a2-failure-modes", name: "Failure modes", prompt: { kind: "expert" } },
-  { id: "code-modularity", name: "Reviewing Code Modularity", prompt: { kind: "skill", entry: "SKILL.md" } },
-  { id: "boring-engineering", name: "Boring Engineering", prompt: { kind: "skill", entry: "SKILL.md" } },
-  { id: "brooks-lint", name: "brooks-lint", prompt: { kind: "skill", entry: "skills/brooks-review/SKILL.md" } },
-  {
-    id: "software-design",
-    name: "Software Design Agent Skill",
-    prompt: { kind: "skill", entry: "skills/software-design/SKILL.md" },
-  },
-  { id: "code-smells", name: "AI code smells", prompt: { kind: "expert" } },
-  { id: "code-simplifier", name: "Code Simplifier", prompt: { kind: "skill", entry: "agents/code-simplifier.md" } },
+  { id: "boundaries", name: "Boundaries", prompt: { kind: "expert" } },
+  { id: "abstraction", name: "Abstraction", prompt: { kind: "expert" } },
+  { id: "intent-fit", name: "Intent fit", prompt: { kind: "expert" } },
+  { id: "defensiveness", name: "Defensiveness", prompt: { kind: "expert" } },
+  { id: "contracts", name: "Contracts", prompt: { kind: "expert" } },
+  { id: "reuse", name: "Reuse", prompt: { kind: "expert" } },
+  { id: "readability", name: "Readability", prompt: { kind: "expert" } },
 ];
 
 // At most this many reviewers run at once, to stay under rate limits.

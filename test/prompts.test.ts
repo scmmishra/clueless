@@ -26,11 +26,6 @@ const skills = REVIEWERS.flatMap((reviewer) =>
 const experts = REVIEWERS.filter((reviewer) => reviewer.prompt.kind === "expert");
 
 describe("skill prompts", () => {
-  test("skill directories match the skill reviewer ids", async () => {
-    const dirs = await readdir(REVIEWERS_DIR);
-    expect(dirs.sort()).toEqual(skills.map((skill) => skill.id).sort());
-  });
-
   for (const skill of skills) {
     test(`${skill.id} prompt starts with its entry file and ends with the output contract`, async () => {
       const prompt = await loadSkillPrompt(skill);
