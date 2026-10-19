@@ -20,7 +20,6 @@ export type ReportInput = {
   only?: readonly string[];
 };
 
-const DELIBERATION_STATUS = "not deliberated";
 // Long lines are hard to read even on wide terminals.
 const MAX_TERMINAL_COLUMNS = 100;
 const DEBUG_NOTICE = "**Debug run: Haiku at the lowest effort. Not a real review.**";
@@ -49,7 +48,7 @@ export function renderReport(input: ReportInput): string {
       : []),
     groups.length === 0
       ? "No findings. This does not prove the approach is the best one."
-      : `${plural(groups.length, "finding")}, ${DELIBERATION_STATUS}: no second model has checked them yet.`,
+      : `${plural(groups.length, "finding")}.`,
     "",
   ];
 
@@ -83,7 +82,6 @@ function renderGroup(group: CompiledGroup, number: number, findingsById: Map<str
     ...(sources.some((finding) => finding.preExisting) ? ["builds on pre-existing code"] : []),
     // A group counts as judgement only when no source finding rests on something citable.
     ...(sources.length > 0 && sources.every((finding) => finding.basis === "judgement") ? ["judgement"] : []),
-    DELIBERATION_STATUS,
   ];
 
   // Markdown joins consecutive lines into one paragraph, so every field gets its own block.
