@@ -121,6 +121,6 @@ Check each finding against this list. Drop or fix the finding if a check fails.
 6. `checked` names the callers you traced. `assumptions` lists every assumed fact from outside the repo.
 7. The tradeoff states what switching costs now that the branch exists.
 
-If you flagged most of the mechanisms from step 1, keep only those with the worst result or the hardest undo.
+If step 1 lists five mechanisms or fewer, and you flagged most of them, keep only those with the worst result or the hardest undo. If step 1 lists more than five, report every incident you constructed. A large change can fail in several independent ways, and each one is worth knowing.
 
 Report findings using the output contract.
