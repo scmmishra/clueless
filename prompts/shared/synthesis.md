@@ -33,13 +33,11 @@ These levels are places to look, not a list to fill. Use the location index to s
 
 The groups show the larger problem only in part. Read the code beyond the cited lines to see the rest of it.
 
-### Start from the hotspots
+### Pillars
 
-The groups are hotspots: the places where the larger problem showed itself in this change. They are where you start, not the edge of what you read.
+A change rests on a few pillars: the mechanisms, data, and abstractions it is built on or reshapes, including existing code it leans on. The groups are cracks that showed in those pillars during this change. They show where the strain is, not the whole of it.
 
-From each hotspot, follow the code outward: the callers, the sibling code that makes the same decision, the config and data it reads, and the other places a change of this kind would have to touch.
-
-Stop when you can name the larger problem, show where else it reaches, and say what the next change of this kind would look like. Do not review code the larger problem does not reach. Every item still ties back to at least two groups.
+The larger problem is usually a pillar whose shape makes changes like this one hard. Look at the pillars under strain, beyond the cited lines, as far as the larger problem reaches and no further.
 
 ### Partly
 
