@@ -1,8 +1,9 @@
 import { styleText } from "node:util";
 import { intro, log, outro, spinner, type SpinnerResult } from "@clack/prompts";
 import { logUpdateStderr } from "log-update";
+import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { SessionStats } from "./agent.ts";
-import { formatCost } from "./format.ts";
+import { formatCost, formatTokens } from "./format.ts";
 
 type Style = Parameters<typeof styleText>[0];
 
@@ -21,8 +22,17 @@ export function formatDuration(ms: number): string {
 export type SessionCost = {
   name: string;
   turns: number;
+  tokens: number;
   costUsd: number;
 };
+
+// Cache reads resend the same prompt prefix on every turn, so they are left out.
+export function countTokens(modelUsage: Record<string, ModelUsage>): number {
+  return Object.values(modelUsage).reduce(
+    (sum, usage) => sum + usage.inputTokens + usage.cacheCreationInputTokens + usage.outputTokens,
+    0,
+  );
+}
 
 type BoardStatus = "queued" | "running" | "done" | "failed";
 
@@ -50,6 +60,7 @@ export class ProgressView {
   private readonly running = new Map<string, { label: string; startedAt: number }>();
   private readonly stats = new Map<string, SessionCost>();
   private totalCostUsd = 0;
+  private totalTokens = 0;
   private activeSpinner: SpinnerResult | undefined;
   private board: Board | undefined;
   private frame = 0;
@@ -57,6 +68,10 @@ export class ProgressView {
 
   get costUsd(): number {
     return this.totalCostUsd;
+  }
+
+  get tokens(): number {
+    return this.totalTokens;
   }
 
   get sessions(): SessionCost[] {
@@ -74,8 +89,10 @@ export class ProgressView {
   // A session that ended without a result reports no cost.
   recordSession(stats: SessionStats): void {
     if (!stats.usage) return;
-    this.stats.set(stats.name, { name: stats.name, turns: stats.usage.turns, costUsd: stats.usage.costUsd });
+    const tokens = countTokens(stats.usage.modelUsage);
+    this.stats.set(stats.name, { name: stats.name, turns: stats.usage.turns, tokens, costUsd: stats.usage.costUsd });
     this.totalCostUsd += stats.usage.costUsd;
+    this.totalTokens += tokens;
   }
 
   // Shows every task in the group as queued until it starts.
@@ -210,10 +227,11 @@ export class ProgressView {
     // A task may run several sessions, named "<key>" and "<key>:<step>".
     const stats = [...this.stats.values()].filter((entry) => entry.name === key || entry.name.startsWith(`${key}:`));
     const turns = stats.reduce((sum, entry) => sum + entry.turns, 0);
+    const tokens = stats.reduce((sum, entry) => sum + entry.tokens, 0);
     const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
     return [
       detail,
-      ...(stats.length > 0 ? [`${turns} turns`, formatCost(costUsd)] : []),
+      ...(stats.length > 0 ? [`${turns} turns`, formatTokens(tokens), formatCost(costUsd)] : []),
       ...(startedAt ? [formatDuration(Date.now() - startedAt)] : []),
     ]
       .filter(Boolean)

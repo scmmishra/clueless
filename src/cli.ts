@@ -33,7 +33,7 @@ import {
   type ReviewerResult,
 } from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
-import { formatCost, formatModelEffort, plural } from "./format.ts";
+import { formatCost, formatModelEffort, formatTokens, plural } from "./format.ts";
 import { formatForStdout, renderReport } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
@@ -378,6 +378,7 @@ async function reviewAndReport(
       [
         plural(compile.compiled.groups.length, "finding"),
         ...(failed > 0 ? [`${plural(failed, "reviewer")} failed`] : []),
+        formatTokens(view.tokens),
         formatCost(view.costUsd),
       ].join(" · "),
     );
