@@ -33,6 +33,14 @@ These levels are places to look, not a list to fill. Use the location index to s
 
 The groups show the larger problem only in part. Read the code beyond the cited lines to see the rest of it.
 
+### Start from the hotspots
+
+The groups are hotspots: the places where the larger problem showed itself in this change. They are where you start, not the edge of what you read.
+
+From each hotspot, follow the code outward: the callers, the sibling code that makes the same decision, the config and data it reads, and the other places a change of this kind would have to touch.
+
+Stop when you can name the larger problem, show where else it reaches, and say what the next change of this kind would look like. Do not review code the larger problem does not reach. Every item still ties back to at least two groups.
+
 ### Partly
 
 A group is often only partly a symptom. Part of its cost comes from the larger problem, and part of it would remain after the larger problem is fixed. Say which part goes and which part remains for each group you cite. Leave out groups that are independent of the larger problem. Do not stretch the larger problem to cover them.

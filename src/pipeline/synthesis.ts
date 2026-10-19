@@ -1,11 +1,18 @@
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { loadSynthesisPrompt } from "../prompts.ts";
 import { SynthesisOutputSchema, type CompiledGroup, type Finding, type IntentBrief, type SynthesisItem } from "../schema.ts";
+
+type Reach = NonNullable<IntentBrief["reach"]>["level"];
 import { describeIntent } from "./context.ts";
 import type { PreparedReview } from "./prepare.ts";
 
 export const SYNTHESIS_SESSION = "synthesis";
-const SYNTHESIS_LIMITS: SessionLimits = { maxTurns: 12, maxBudgetUsd: 2, timeoutMs: 10 * 60_000 };
+// Following the code outward from the hotspots needs more turns on a larger change.
+const SYNTHESIS_TURNS: Record<Reach, number> = { fix: 12, extension: 20, system: 30 };
+
+function synthesisLimits(reach: Reach | undefined): SessionLimits {
+  return { maxTurns: SYNTHESIS_TURNS[reach ?? "extension"], maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
+}
 // With fewer groups there is nothing to connect.
 export const MIN_SYNTHESIS_GROUPS = 3;
 const MAX_ITEMS = 3;
@@ -95,7 +102,7 @@ export async function synthesize(input: SynthesisInput): Promise<SynthesisResult
       ].join("\n"),
       schema: SynthesisOutputSchema,
       effort: "medium",
-      limits: SYNTHESIS_LIMITS,
+      limits: synthesisLimits(input.intent?.reach?.level),
       profile: input.profile,
       readableDir: input.prepared.snapshot.dir,
     });
