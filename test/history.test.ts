@@ -117,18 +117,20 @@ describe("History", () => {
     db.close();
   });
 
-  test("upgrades a version 1 history and keeps its runs", async () => {
+  test("upgrades a version 1 history to the current version and keeps its runs", async () => {
     const history = History.open(path);
     const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: false });
     history.close();
     const old = new Database(path);
     old.run("ALTER TABLE runs DROP COLUMN synthesis");
+    old.run("DROP TABLE labels");
     old.run("PRAGMA user_version = 1");
     old.close();
 
     const upgraded = History.open(path);
     const { db } = upgraded as unknown as { db: Database };
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+    expect(db.query("SELECT COUNT(*) AS count FROM labels").get()).toEqual({ count: 0 });
     expect(db.query("SELECT id, synthesis FROM runs").all()).toEqual([{ id: run.id, synthesis: null }]);
     upgraded.close();
   });
@@ -197,6 +199,54 @@ describe("History.findIntent", () => {
     await recordIntentRun(history);
     expect(history.findIntent({ ...key, prompt: "another commit" })).toBeUndefined();
     expect(history.findIntent({ ...key, model: "claude-opus-5-5" })).toBeUndefined();
+    history.close();
+  });
+});
+
+describe("labels", () => {
+  function group(id: string, summary: string) {
+    return {
+      id,
+      level: "code" as const,
+      priority: "medium" as const,
+      summary,
+      sourceFindingIds: ["97-1"],
+      decision: "A decision.",
+      evidence: ["Evidence."],
+      consequence: "A cost.",
+      tradeoff: "A tradeoff.",
+      remedies: ["A remedy."],
+      contradictions: [],
+    };
+  }
+
+  async function runWithGroups(history: History) {
+    const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: false });
+    run.recordFindings({
+      reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
+      compile: { compiled: { groups: [group("G1", "First."), group("G2", "Second.")] } },
+    });
+    return run.id;
+  }
+
+  test("labels a finding by its report number and replaces an earlier label", async () => {
+    const history = History.open(path);
+    const runId = await runWithGroups(history);
+    expect(history.resolveRun(runId.slice(0, 8)).id).toBe(runId);
+    history.label(runId, 2, "invalid", "The flag is internal already.");
+    history.label(runId, 2, "overstated");
+    expect(history.labelledGroups(runId)).toEqual([
+      { number: 1, priority: "medium", summary: "First." },
+      { number: 2, priority: "medium", summary: "Second.", verdict: "overstated" },
+    ]);
+    history.close();
+  });
+
+  test("rejects a finding number the run does not have, and an unknown run", async () => {
+    const history = History.open(path);
+    const runId = await runWithGroups(history);
+    expect(() => history.label(runId, 3, "real")).toThrow("Choose a number from 1 to 2");
+    expect(() => history.resolveRun("zzzz")).toThrow("No run id starts with zzzz");
     history.close();
   });
 });

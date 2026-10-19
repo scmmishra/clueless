@@ -12,7 +12,7 @@ import {
   type SessionProfile,
   type SessionStats,
 } from "./agent.ts";
-import { History, type RunLog } from "./history.ts";
+import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
 import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
 import {
@@ -100,7 +100,7 @@ function parseEffort(value: string): EffortLevel {
   return effort;
 }
 
-export function createProgram(onReview: ReviewHandler = runReview): Command {
+export function createProgram(onReview: ReviewHandler = runReview, onLabel: (options: LabelOptions) => void = runLabel): Command {
   const program = new Command()
     .name("clueless")
     .description("Question whether a branch takes the right approach.");
@@ -157,7 +157,53 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
       },
     );
 
+  program
+    .command("label")
+    .description("Record your verdict on a finding, so runs can be compared later. With only a run, list its findings.")
+    .argument("<run>", "the start of a run id, such as 6b8cff33")
+    .argument("[finding]", "the finding's number in the report", parseFindingNumber)
+    .argument("[verdict]", `one of ${VERDICTS.join(", ")}`, parseVerdict)
+    .option("--note <text>", "why, in a sentence")
+    .action((run: string, finding: number | undefined, verdict: Verdict | undefined, flags: { note?: string }) =>
+      onLabel({ run, finding, verdict, note: flags.note }),
+    );
+
   return program;
+}
+
+function parseFindingNumber(value: string): number {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1) throw new InvalidArgumentError("Give the finding's number from the report.");
+  return number;
+}
+
+function parseVerdict(value: string): Verdict {
+  if (!(VERDICTS as readonly string[]).includes(value)) {
+    throw new InvalidArgumentError(`Choose from ${VERDICTS.join(", ")}.`);
+  }
+  return value as Verdict;
+}
+
+export type LabelOptions = { run: string; finding?: number; verdict?: Verdict; note?: string };
+
+export function runLabel(options: LabelOptions): void {
+  if (options.finding !== undefined && !options.verdict) {
+    throw new Error(`Give a verdict for finding ${options.finding}: ${VERDICTS.join(", ")}.`);
+  }
+  const history = History.open();
+  try {
+    const run = history.resolveRun(options.run);
+    if (options.finding !== undefined && options.verdict) {
+      history.label(run.id, options.finding, options.verdict, options.note);
+    }
+    process.stdout.write(`Run ${run.id.slice(0, 8)} on ${run.branch}, ${run.startedAt.slice(0, 16).replace("T", " ")}\n`);
+    for (const group of history.labelledGroups(run.id)) {
+      const label = group.verdict ? `${group.verdict}${group.note ? `: ${group.note}` : ""}` : "unlabelled";
+      process.stdout.write(`${String(group.number).padStart(3)}. [${group.priority}] ${group.summary}\n     ${label}\n`);
+    }
+  } finally {
+    history.close();
+  }
 }
 
 async function sessionProfile(

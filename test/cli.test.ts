@@ -86,6 +86,22 @@ describe("clueless review arguments", () => {
     await expect(parseReviewStrictly(["--reasoning", "high", "--debug"])).rejects.toThrow("cannot be used with");
   });
 
+  test("parses a label with its finding number, verdict and note", async () => {
+    let received: unknown;
+    await createProgram(async () => {}, (options) => {
+      received = options;
+    }).parseAsync(["label", "6b8cff33", "3", "invalid", "--note", "Not reachable."], { from: "user" });
+    expect(received).toEqual({ run: "6b8cff33", finding: 3, verdict: "invalid", note: "Not reachable." });
+  });
+
+  test("rejects an unknown verdict", async () => {
+    const program = createProgram(async () => {}, () => {}).exitOverride().configureOutput({ writeErr: () => {} });
+    program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
+    await expect(program.parseAsync(["label", "6b8cff33", "3", "wrong"], { from: "user" })).rejects.toThrow(
+      "Choose from real, invalid, overstated",
+    );
+  });
+
   test("accepts both branches", async () => {
     expect(await parseReview(["feature", "develop"])).toEqual({
       currentBranch: "feature",

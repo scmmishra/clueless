@@ -18,10 +18,18 @@ import { IntentBriefSchema, type IntentBrief } from "./schema.ts";
 export const HISTORY_PATH = join(homedir(), ".clueless", "history.sqlite");
 
 const CLUELESS_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 // Upgrades an older database. Key n moves a database from version n - 1 to version n.
 const MIGRATIONS: Record<number, string> = {
   2: "ALTER TABLE runs ADD COLUMN synthesis TEXT",
+  3: `CREATE TABLE labels (
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  group_number INTEGER NOT NULL,
+  verdict TEXT NOT NULL,
+  note TEXT,
+  labelled_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, group_number)
+)`,
 };
 // Other Clueless processes may write at the same time. A write waits this long for their lock.
 export const BUSY_TIMEOUT_MS = 5000;
@@ -88,9 +96,30 @@ CREATE TABLE finding_groups (
   data TEXT NOT NULL,
   PRIMARY KEY (run_id, id)
 );
+-- A person's verdict on a finding, by its number in the report, so runs can be scored later.
+CREATE TABLE labels (
+  run_id TEXT NOT NULL REFERENCES runs(id),
+  group_number INTEGER NOT NULL,
+  verdict TEXT NOT NULL,
+  note TEXT,
+  labelled_at TEXT NOT NULL,
+  PRIMARY KEY (run_id, group_number)
+);
 `;
 
 export type RunStatus = "completed" | "failed" | "interrupted";
+
+export const VERDICTS = ["real", "invalid", "overstated"] as const;
+export type Verdict = (typeof VERDICTS)[number];
+
+// A compiled group as the report numbers it, with its label if it has one.
+export type LabelledGroup = {
+  number: number;
+  priority: string;
+  summary: string;
+  verdict?: Verdict;
+  note?: string;
+};
 
 export type RunStart = {
   prepared: PreparedReview;
@@ -203,6 +232,52 @@ export class History {
   }
 
   // The brief from the latest run whose intent session succeeded with these prompts on this model.
+  // The one run whose id starts with this prefix. Throws when none or several match.
+  resolveRun(prefix: string): { id: string; branch: string; startedAt: string } {
+    const rows = this.db
+      .query<{ id: string; branch: string; startedAt: string }, { prefix: string }>(
+        "SELECT id, current_branch AS branch, started_at AS startedAt FROM runs WHERE id LIKE $prefix || '%' LIMIT 2",
+      )
+      .all({ prefix });
+    if (rows.length === 0) throw new Error(`No run id starts with ${prefix}.`);
+    if (rows.length > 1) throw new Error(`Several run ids start with ${prefix}. Give more of the id.`);
+    return rows[0] as { id: string; branch: string; startedAt: string };
+  }
+
+  // Groups are stored in report order, so the rowid order gives the number the report shows.
+  labelledGroups(runId: string): LabelledGroup[] {
+    return this.db
+      .query<{ priority: string; summary: string; verdict: Verdict | null; note: string | null }, { runId: string }>(
+        `SELECT g.priority, g.summary, l.verdict, l.note FROM finding_groups g
+         LEFT JOIN labels l ON l.run_id = g.run_id
+           AND l.group_number = (SELECT COUNT(*) FROM finding_groups e WHERE e.run_id = g.run_id AND e.rowid <= g.rowid)
+         WHERE g.run_id = $runId ORDER BY g.rowid`,
+      )
+      .all({ runId })
+      .map((row, index) => ({
+        number: index + 1,
+        priority: row.priority,
+        summary: row.summary,
+        ...(row.verdict ? { verdict: row.verdict } : {}),
+        ...(row.note ? { note: row.note } : {}),
+      }));
+  }
+
+  label(runId: string, groupNumber: number, verdict: Verdict, note?: string): void {
+    const count = this.labelledGroups(runId).length;
+    if (groupNumber < 1 || groupNumber > count) {
+      throw new Error(`Run has ${count} findings. Choose a number from 1 to ${count}.`);
+    }
+    this.db
+      .query(
+        `INSERT INTO labels (run_id, group_number, verdict, note, labelled_at)
+         VALUES ($runId, $groupNumber, $verdict, $note, $labelledAt)
+         ON CONFLICT (run_id, group_number) DO UPDATE SET verdict = excluded.verdict, note = excluded.note,
+           labelled_at = excluded.labelled_at`,
+      )
+      .run({ runId, groupNumber, verdict, note: note ?? null, labelledAt: new Date().toISOString() });
+  }
+
   findIntent(key: IntentKey): IntentBrief | undefined {
     const row = this.db
       .query<{ id: string; intent: string }, Record<string, string>>(
