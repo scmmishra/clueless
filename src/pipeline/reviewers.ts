@@ -12,30 +12,39 @@ const DESIGN_LIMITS: SessionLimits = { maxTurns: 40, maxBudgetUsd: 3, timeoutMs:
 // Applies to the review sessions and the blind design turn.
 export const REVIEWER_EFFORT: EffortLevel = "medium";
 
+// Approach reviewers judge the whole change, generalists are broad, and specialists go deep on one concern.
+export type ReviewerLayer = "approach" | "generalist" | "specialist";
+
+export const LAYER_NAMES: Record<ReviewerLayer, string> = {
+  approach: "Approach",
+  generalist: "Generalists",
+  specialist: "Specialists",
+};
+
 // Each reviewer reads its prompt from prompts/experts/<id>/. See src/prompts.ts.
 export type Reviewer = {
   id: string;
   name: string;
+  layer: ReviewerLayer;
   // Designs its own approach from the intent and the base code before it sees the branch.
   blindFirst?: boolean;
 };
 
-// Ordered slowest first, so the reviewers that wait for a free slot are the quick ones.
-// The approach reviewers judge the whole change, the generalists overlap on purpose, and the specialists go deep on one
-// concern. See prompts/experts/<id>/system.md.
+// Grouped by layer, and ordered slowest first within the list, so the reviewers that wait for a free slot are the quick
+// ones. The generalists overlap the specialists on purpose. See prompts/experts/<id>/system.md.
 export const REVIEWERS: readonly Reviewer[] = [
-  { id: "alternatives", name: "Alternatives", blindFirst: true },
-  { id: "failure-modes", name: "Failure modes" },
-  { id: "codebase-health", name: "Codebase health" },
-  { id: "defects", name: "Defects" },
-  { id: "design", name: "Design" },
-  { id: "reuse", name: "Reuse" },
-  { id: "structure", name: "Structure" },
-  { id: "efficiency", name: "Efficiency" },
-  { id: "contracts", name: "Contracts" },
-  { id: "defensiveness", name: "Defensiveness" },
-  { id: "intent-fit", name: "Intent fit" },
-  { id: "readability", name: "Readability" },
+  { id: "alternatives", name: "Alternatives", layer: "approach", blindFirst: true },
+  { id: "failure-modes", name: "Failure modes", layer: "approach" },
+  { id: "codebase-health", name: "Codebase health", layer: "generalist" },
+  { id: "defects", name: "Defects", layer: "generalist" },
+  { id: "design", name: "Design", layer: "generalist" },
+  { id: "reuse", name: "Reuse", layer: "specialist" },
+  { id: "structure", name: "Structure", layer: "specialist" },
+  { id: "efficiency", name: "Efficiency", layer: "specialist" },
+  { id: "contracts", name: "Contracts", layer: "specialist" },
+  { id: "defensiveness", name: "Defensiveness", layer: "specialist" },
+  { id: "intent-fit", name: "Intent fit", layer: "specialist" },
+  { id: "readability", name: "Readability", layer: "specialist" },
 ];
 
 // The reviewers with these ids, in REVIEWERS order. Throws on an unknown id.

@@ -3,7 +3,7 @@ import { intro, log, outro, spinner, type SpinnerResult } from "@clack/prompts";
 import { logUpdateStderr } from "log-update";
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { SessionStats } from "./agent.ts";
-import { formatCost, formatTokens } from "./format.ts";
+import { formatCost, formatTokens, plural } from "./format.ts";
 
 type Style = Parameters<typeof styleText>[0];
 
@@ -38,14 +38,20 @@ type BoardStatus = "queued" | "running" | "done" | "failed";
 
 type BoardEntry = {
   label: string;
+  // Tasks with a group are listed under a heading that totals the group.
+  group?: string;
   status: BoardStatus;
   startedAt?: number;
   detail?: string;
+  // What a finished task produced, such as findings. Summed in its group's heading.
+  count?: number;
 };
 
 type Board = {
   title: string;
   entries: Map<string, BoardEntry>;
+  // The noun for each task's count, such as "finding".
+  countNoun?: string;
 };
 
 // Writes run progress to stderr, so stdout carries only the report.
@@ -96,11 +102,12 @@ export class ProgressView {
   }
 
   // Shows every task in the group as queued until it starts.
-  beginBoard(title: string, tasks: readonly { key: string; label: string }[]): void {
+  beginBoard(title: string, tasks: readonly { key: string; label: string; group?: string }[], countNoun?: string): void {
     this.clearSpinner();
     this.board = {
       title,
-      entries: new Map(tasks.map((task) => [task.key, { label: task.label, status: "queued" }])),
+      entries: new Map(tasks.map((task) => [task.key, { label: task.label, group: task.group, status: "queued" }])),
+      countNoun,
     };
     if (!this.animated) {
       log.step(title, this.logOptions);
@@ -138,8 +145,8 @@ export class ProgressView {
     this.refreshSpinner();
   }
 
-  succeed(key: string, detail?: string): void {
-    if (this.endBoardEntry(key, "done", detail)) return;
+  succeed(key: string, detail?: string, count?: number): void {
+    if (this.endBoardEntry(key, "done", detail, count)) return;
     const line = this.endLine(key, detail);
     this.write(() => log.success(line, this.logOptions));
   }
@@ -173,10 +180,11 @@ export class ProgressView {
     this.clearSpinner();
   }
 
-  private endBoardEntry(key: string, status: "done" | "failed", detail?: string): boolean {
+  private endBoardEntry(key: string, status: "done" | "failed", detail?: string, count?: number): boolean {
     const entry = this.board?.entries.get(key);
     if (!entry) return false;
     entry.status = status;
+    entry.count = count;
     entry.detail = this.details(key, detail, entry.startedAt);
     if (this.animated) {
       this.renderBoard();
@@ -189,14 +197,40 @@ export class ProgressView {
 
   private renderBoard(): void {
     if (!this.board) return;
-    const entries = [...this.board.entries.values()];
-    const finished = entries.filter((entry) => entry.status === "done" || entry.status === "failed").length;
+    const board = this.board;
+    const entries = [...board.entries.values()];
+    const finished = entries.filter(isFinished).length;
     const guide = this.style("gray", "│");
-    const lines = [
-      `${this.style("cyan", "◇")}  ${this.board.title} ${this.style("dim", `${finished}/${entries.length}`)}`,
-      ...entries.map((entry) => `${guide}  ${this.boardSymbol(entry.status)} ${this.boardLine(entry)}`),
-    ];
+    const lines = [`${this.style("cyan", "◇")}  ${board.title} ${this.style("dim", `${finished}/${entries.length}`)}`];
+    let group: string | undefined;
+    for (const entry of entries) {
+      if (entry.group && entry.group !== group) {
+        group = entry.group;
+        lines.push(`${guide}  ${this.groupLine(board, group)}`);
+      }
+      lines.push(`${guide}  ${this.boardSymbol(entry.status)} ${this.boardLine(entry)}`);
+    }
     logUpdateStderr(lines.join("\n"));
+  }
+
+  // A group heading totals the tasks in the group that have finished.
+  private groupLine(board: Board, group: string): string {
+    const done = [...board.entries].filter(([, entry]) => entry.group === group && isFinished(entry));
+    if (done.length === 0) return this.style("bold", group);
+    const count = done.reduce((sum, [, entry]) => sum + (entry.count ?? 0), 0);
+    const stats = done.flatMap(([key]) => this.sessionStats(key));
+    const tokens = stats.reduce((sum, entry) => sum + entry.tokens, 0);
+    const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
+    const detail = [
+      ...(board.countNoun ? [plural(count, board.countNoun)] : []),
+      ...(stats.length > 0 ? [formatTokens(tokens), formatCost(costUsd)] : []),
+    ].join(" · ");
+    return `${this.style("bold", group.padEnd(LABEL_WIDTH + 2))} ${this.style("dim", detail)}`.trimEnd();
+  }
+
+  // A task may run several sessions, named "<key>" and "<key>:<step>".
+  private sessionStats(key: string): SessionCost[] {
+    return [...this.stats.values()].filter((entry) => entry.name === key || entry.name.startsWith(`${key}:`));
   }
 
   private boardSymbol(status: BoardStatus): string {
@@ -224,8 +258,7 @@ export class ProgressView {
   }
 
   private details(key: string, detail: string | undefined, startedAt: number | undefined): string {
-    // A task may run several sessions, named "<key>" and "<key>:<step>".
-    const stats = [...this.stats.values()].filter((entry) => entry.name === key || entry.name.startsWith(`${key}:`));
+    const stats = this.sessionStats(key);
     const turns = stats.reduce((sum, entry) => sum + entry.turns, 0);
     const tokens = stats.reduce((sum, entry) => sum + entry.tokens, 0);
     const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
@@ -278,6 +311,10 @@ export class ProgressView {
   private style(format: Style, text: string): string {
     return styleText(format, text, { stream: this.output });
   }
+}
+
+function isFinished(entry: BoardEntry): boolean {
+  return entry.status === "done" || entry.status === "failed";
 }
 
 function shorten(text: string): string {

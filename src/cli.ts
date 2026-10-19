@@ -25,6 +25,7 @@ import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { findPullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
 import {
+  LAYER_NAMES,
   REVIEWER_EFFORT,
   REVIEWERS,
   runReviewers,
@@ -210,7 +211,8 @@ async function reviewWithBoard(
 ): Promise<ReviewerResult[]> {
   view.beginBoard(
     `Review · ${formatModelEffort(profile.model, profile.effort)}`,
-    reviewers.map((reviewer) => ({ key: reviewer.id, label: reviewer.id })),
+    reviewers.map((reviewer) => ({ key: reviewer.id, label: reviewer.id, group: LAYER_NAMES[reviewer.layer] })),
+    "finding",
   );
   const results = await runReviewers(prepared, {
     reviewers,
@@ -219,7 +221,7 @@ async function reviewWithBoard(
     onStart: (reviewer) => view.start(reviewer.id, reviewer.id),
     onEnd: (result) =>
       result.status === "completed"
-        ? view.succeed(result.reviewerId, reviewerDetail(result))
+        ? view.succeed(result.reviewerId, reviewerDetail(result), result.findings.length)
         : view.fail(result.reviewerId, reviewerDetail(result)),
   });
   view.endBoard();
