@@ -20,6 +20,19 @@ describe("clueless review arguments", () => {
     expect(await parseReview([])).toEqual({ currentBranch: "HEAD", baseBranch: undefined, debug: false });
   });
 
+  test("selects the reviewers named in --only, in panel order", async () => {
+    const options = await parseReview(["--only", "reuse, contracts"]);
+    expect(options?.only?.map((reviewer) => reviewer.id)).toEqual(["contracts", "reuse"]);
+  });
+
+  test("rejects an unknown reviewer in --only", async () => {
+    const program = createProgram(async () => {}).exitOverride().configureOutput({ writeErr: () => {} });
+    program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
+    await expect(program.parseAsync(["review", "--only", "contract"], { from: "user" })).rejects.toThrow(
+      "Unknown reviewer contract",
+    );
+  });
+
   test("accepts both branches", async () => {
     expect(await parseReview(["feature", "develop"])).toEqual({
       currentBranch: "feature",

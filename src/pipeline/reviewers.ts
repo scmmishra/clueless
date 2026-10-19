@@ -31,6 +31,15 @@ export const REVIEWERS: readonly Reviewer[] = [
   { id: "readability", name: "Readability" },
 ];
 
+// The reviewers with these ids, in REVIEWERS order. Throws on an unknown id.
+export function selectReviewers(ids: readonly string[]): Reviewer[] {
+  const unknown = ids.filter((id) => !REVIEWERS.some((reviewer) => reviewer.id === id));
+  if (unknown.length > 0) {
+    throw new Error(`Unknown reviewer ${unknown.join(", ")}. Choose from ${REVIEWERS.map((reviewer) => reviewer.id).join(", ")}.`);
+  }
+  return REVIEWERS.filter((reviewer) => ids.includes(reviewer.id));
+}
+
 // At most this many reviewers run at once, to stay under rate limits.
 export const REVIEWER_CONCURRENCY = 7;
 
@@ -41,6 +50,8 @@ export type ReviewerResult =
   | { reviewerId: string; status: "failed"; error: string };
 
 export type RunReviewersOptions = {
+  // Defaults to every reviewer.
+  reviewers?: readonly Reviewer[];
   intent?: IntentBrief;
   profile?: SessionProfile;
   onStart?: (reviewer: Reviewer) => void;
@@ -143,7 +154,7 @@ export async function runReviewers(
   prepared: PreparedReview,
   options: RunReviewersOptions = {},
 ): Promise<ReviewerResult[]> {
-  return mapWithConcurrency(REVIEWERS, REVIEWER_CONCURRENCY, async (reviewer) => {
+  return mapWithConcurrency(options.reviewers ?? REVIEWERS, REVIEWER_CONCURRENCY, async (reviewer) => {
     options.onStart?.(reviewer);
     let result: ReviewerResult;
     try {

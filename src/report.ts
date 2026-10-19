@@ -14,6 +14,8 @@ export type ReportInput = {
   compile: CompileResult;
   sessions: readonly SessionCost[];
   debug?: boolean;
+  // Set when the run was limited to these reviewers.
+  only?: readonly string[];
 };
 
 const DELIBERATION_STATUS = "not deliberated";
@@ -121,6 +123,7 @@ export function formatForStdout(markdown: string): string {
 
 function limitations(input: ReportInput): string[] {
   const items: string[] = [];
+  if (input.only) items.push(`Ran only ${input.only.join(", ")}. This is not a full review.`);
   for (const result of input.reviewerResults) {
     if (result.status === "failed") items.push(`Reviewer ${result.reviewerId} failed: ${result.error}`);
   }

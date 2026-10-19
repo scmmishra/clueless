@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { Command } from "commander";
+import { Command, InvalidArgumentError } from "commander";
 import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type SessionStats } from "./agent.ts";
 import { History, type RunLog } from "./history.ts";
 import { compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
@@ -12,7 +12,7 @@ import {
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { findPullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
-import { REVIEWERS, runReviewers, type ReviewerResult } from "./pipeline/reviewers.ts";
+import { REVIEWERS, runReviewers, selectReviewers, type Reviewer, type ReviewerResult } from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
 import { formatCost, plural } from "./format.ts";
 import { formatForStdout, renderReport } from "./report.ts";
@@ -29,9 +29,19 @@ export type ReviewOptions = {
   debug: boolean;
   // The author's description of the change. Inferred from the branch when absent.
   intent?: string;
+  // Runs only these reviewers. Every reviewer runs when absent.
+  only?: Reviewer[];
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
+
+function parseReviewerIds(value: string): Reviewer[] {
+  try {
+    return selectReviewers(value.split(",").map((id) => id.trim()).filter(Boolean));
+  } catch (error) {
+    throw new InvalidArgumentError(error instanceof Error ? error.message : String(error));
+  }
+}
 
 export function createProgram(onReview: ReviewHandler = runReview): Command {
   const program = new Command()
@@ -45,9 +55,14 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
     .argument("[base-branch]", "branch to compare against (default: the remote's default branch)")
     .option("--intent <text>", "what the change is meant to do (default: the branch's pull request title and body)")
     .option("--debug", "run every session on Haiku at the lowest effort, to test the pipeline cheaply")
+    .option("--only <ids>", "run only these reviewers, comma-separated, to test them cheaply", parseReviewerIds)
     .action(
-      async (currentBranch: string, baseBranch: string | undefined, flags: { debug?: boolean; intent?: string }) => {
-        await onReview({ currentBranch, baseBranch, debug: flags.debug ?? false, intent: flags.intent });
+      async (
+        currentBranch: string,
+        baseBranch: string | undefined,
+        flags: { debug?: boolean; intent?: string; only?: Reviewer[] },
+      ) => {
+        await onReview({ currentBranch, baseBranch, debug: flags.debug ?? false, intent: flags.intent, only: flags.only });
       },
     );
 
@@ -76,15 +91,17 @@ function reviewerDetail(result: ReviewerResult): string {
 
 async function reviewWithBoard(
   prepared: PreparedReview,
+  reviewers: readonly Reviewer[],
   intent: IntentBrief | undefined,
   profile: SessionProfile,
   view: ProgressView,
 ): Promise<ReviewerResult[]> {
   view.beginBoard(
     "Review",
-    REVIEWERS.map((reviewer) => ({ key: reviewer.id, label: reviewer.id })),
+    reviewers.map((reviewer) => ({ key: reviewer.id, label: reviewer.id })),
   );
   const results = await runReviewers(prepared, {
+    reviewers,
     intent,
     profile,
     onStart: (reviewer) => view.start(reviewer.id, reviewer.id),
@@ -218,7 +235,7 @@ async function reviewAndReport(
       view.fail("intent", `${description ? "using the description as is" : "continuing without it"}: ${intentError}`);
     }
 
-    const reviewerResults = await reviewWithBoard(prepared, intent, profile, view);
+    const reviewerResults = await reviewWithBoard(prepared, options.only ?? REVIEWERS, intent, profile, view);
     const compile = await compileWithProgress(reviewerResults, profile, view);
     run?.recordFindings({ reviewerResults, compile });
 
@@ -239,6 +256,7 @@ async function reviewAndReport(
       compile,
       sessions: view.sessions,
       debug: options.debug,
+      only: options.only?.map((reviewer) => reviewer.id),
     });
     process.stdout.write(`\n${formatForStdout(report)}`);
     if (failed === reviewerResults.length) {
