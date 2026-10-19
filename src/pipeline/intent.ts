@@ -20,6 +20,12 @@ The author may describe how the branch works: a method, parameter, class, query,
 If a requirement only holds because of the branch's mechanism, it is a design choice. Put it in authorDesign.
 Tests that existed on the base branch are stronger evidence of required behaviour than tests added on the branch.
 If the branch mixes separate goals, put the main goal in outcome and list the others in otherGoals.
+Decide the change's reach, so reviewers know how far beyond the diff to look.
+Use fix for a local change to existing behaviour.
+Use extension when the change adds to an existing system, such as a new option, endpoint, or job inside it.
+Use system when the change creates a new system, adds a major feature, or reshapes how an existing system works.
+Judge reach by what the change does, not by its size. A large rename is still a fix.
+Give the reason for the reach in one sentence.
 List any fact you assumed in assumptions.`;
 
 // The author's own description of the change, from --intent or the branch's pull request.

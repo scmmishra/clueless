@@ -34,6 +34,7 @@ export function describeIntent(intent: IntentBrief | undefined): string {
       ? "Intent brief, based on the author's description of the change:"
       : "Intent brief, inferred from the branch. Treat it as a hypothesis:",
     `Outcome: ${intent.outcome}`,
+    ...(intent.reach ? [`Reach: ${intent.reach.level}. ${intent.reach.reason}`] : []),
     ...list("Requirements:", intent.requirements.map((requirement) => `[${requirement.source}] ${requirement.text}`)),
     ...list("The author's design. These are choices to review, not requirements:", intent.authorDesign),
     ...list("Other goals in this branch:", intent.otherGoals),

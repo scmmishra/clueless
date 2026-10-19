@@ -43,6 +43,7 @@ export function renderReport(input: ReportInput): string {
     ...(input.intent
       ? [`**Intent (${intentSource(input.intent)}):** ${input.intent.outcome}`, ""]
       : []),
+    ...(input.intent?.reach ? [`**Reach:** ${input.intent.reach.level}. ${input.intent.reach.reason}`, ""] : []),
     ...(input.intent && input.intent.otherGoals.length > 0
       ? ["**Other goals in this branch:**", "", ...input.intent.otherGoals.map((goal) => `- ${goal}`), ""]
       : []),
@@ -80,6 +81,8 @@ function renderGroup(group: CompiledGroup, number: number, findingsById: Map<str
     `\`${group.priority}\``,
     `raised by ${reviewers.join(", ")}`,
     ...(sources.some((finding) => finding.preExisting) ? ["builds on pre-existing code"] : []),
+    // A group counts as judgement only when no source finding rests on something citable.
+    ...(sources.length > 0 && sources.every((finding) => finding.basis === "judgement") ? ["judgement"] : []),
     DELIBERATION_STATUS,
   ];
 

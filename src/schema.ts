@@ -28,6 +28,8 @@ export const FindingSchema = z.object({
   consequence: z.string().min(1),
   alternative: z.string().min(1),
   tradeoff: z.string().min(1),
+  // Set by reviewers that may report findings resting on design quality alone.
+  basis: z.enum(["grounded", "judgement"]).optional(),
   // Set by Clueless when the cited range does not exist in the snapshot.
   locationNote: z.string().min(1).optional(),
 });
@@ -65,6 +67,8 @@ export const IntentBriefSchema = z.object({
   requirements: z.array(z.object({ text: z.string().min(1), source: z.enum(["stated", "inferred"]) })),
   authorDesign: z.array(z.string().min(1)),
   otherGoals: z.array(z.string().min(1)),
+  // How far reviewers look beyond the diff. The intent step decides it, not the user.
+  reach: z.object({ level: z.enum(["fix", "extension", "system"]), reason: z.string().min(1) }),
   assumptions: z.array(z.string().min(1)),
 });
 
@@ -75,7 +79,9 @@ export type Priority = z.infer<typeof PrioritySchema>;
 export type PullRequestRef = { number: number; url: string; headCommit: string };
 // Set by Clueless: userSupplied when the author described the change, pullRequest when that description is the PR's,
 // reusedFromRun when the brief was copied from an earlier run's intent session.
-export type IntentBrief = z.infer<typeof IntentBriefSchema> & {
+// reach is missing only when the intent session failed and the brief is the author's description as is.
+export type IntentBrief = Omit<z.infer<typeof IntentBriefSchema>, "reach"> & {
+  reach?: z.infer<typeof IntentBriefSchema>["reach"];
   userSupplied: boolean;
   pullRequest?: PullRequestRef;
   reusedFromRun?: string;

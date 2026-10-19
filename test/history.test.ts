@@ -145,6 +145,7 @@ describe("History.findIntent", () => {
     authorDesign: [],
     otherGoals: [],
     assumptions: [],
+    reach: { level: "fix" as const, reason: "Changes one setting." },
     userSupplied: false,
   };
   const key = { systemPrompt: "intent system", prompt: "intent request", model: "claude-haiku-5-5" };
