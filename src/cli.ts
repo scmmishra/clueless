@@ -1,4 +1,6 @@
 #!/usr/bin/env bun
+import { existsSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { Command, InvalidArgumentError } from "commander";
 import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type SessionStats } from "./agent.ts";
 import { History, type RunLog } from "./history.ts";
@@ -34,6 +36,8 @@ export type ReviewOptions = {
   only?: Reviewer[];
   // Runs the intent step even when an earlier run has a brief for the same prompts.
   freshIntent?: boolean;
+  // Writes the report to this file instead of stdout.
+  output?: string;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -44,6 +48,17 @@ function parseReviewerIds(value: string): Reviewer[] {
   } catch (error) {
     throw new InvalidArgumentError(error instanceof Error ? error.message : String(error));
   }
+}
+
+// Checked before the review starts, so a bad path does not lose the report at the end.
+function parseOutputPath(value: string): string {
+  const path = resolve(value);
+  const folder = dirname(path);
+  if (!existsSync(folder) || !statSync(folder).isDirectory()) {
+    throw new InvalidArgumentError(`Folder ${folder} does not exist.`);
+  }
+  if (existsSync(path) && statSync(path).isDirectory()) throw new InvalidArgumentError(`${path} is a folder.`);
+  return path;
 }
 
 export function createProgram(onReview: ReviewHandler = runReview): Command {
@@ -60,11 +75,12 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
     .option("--debug", "run every session on Haiku at the lowest effort, to test the pipeline cheaply")
     .option("--only <ids>", "run only these reviewers, comma-separated, to test them cheaply", parseReviewerIds)
     .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
+    .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .action(
       async (
         currentBranch: string,
         baseBranch: string | undefined,
-        flags: { debug?: boolean; intent?: string; only?: Reviewer[]; freshIntent?: boolean },
+        flags: { debug?: boolean; intent?: string; only?: Reviewer[]; freshIntent?: boolean; output?: string },
       ) => {
         await onReview({
           currentBranch,
@@ -73,6 +89,7 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
           intent: flags.intent,
           only: flags.only,
           freshIntent: flags.freshIntent,
+          output: flags.output,
         });
       },
     );
@@ -289,7 +306,12 @@ async function reviewAndReport(
       debug: options.debug,
       only: options.only?.map((reviewer) => reviewer.id),
     });
-    process.stdout.write(`\n${formatForStdout(report)}`);
+    if (options.output) {
+      await Bun.write(options.output, report);
+      process.stderr.write(`Report written to ${options.output}\n`);
+    } else {
+      process.stdout.write(`\n${formatForStdout(report)}`);
+    }
     if (failed === reviewerResults.length) {
       throw new Error("Every reviewer failed. See Limitations in the report.");
     }

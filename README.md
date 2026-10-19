@@ -28,10 +28,11 @@ Treat findings as questions, not verdicts. No second model has checked them yet.
 Run it inside the repository you want to review:
 
 ```sh
-clueless review my-branch > review.md
+clueless review my-branch -o review.md
 ```
 
 - The base defaults to the remote's default branch. Pass another as a second argument.
+- `-o <file>` writes the report to a file. Without it, the report goes to stdout.
 - `--intent "<text>"` replaces the pull request description.
 - `--debug` runs a cheap Haiku pass to test the setup.
 - `--only contracts,reuse` runs only those specialists. Use it to test a specialist without paying for a full review.

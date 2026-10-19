@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { resolve } from "node:path";
 import { createProgram, type ReviewOptions } from "../src/cli.ts";
 
 async function parseReview(args: string[]): Promise<ReviewOptions | undefined> {
@@ -30,6 +31,18 @@ describe("clueless review arguments", () => {
     program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
     await expect(program.parseAsync(["review", "--only", "contract"], { from: "user" })).rejects.toThrow(
       "Unknown reviewer contract",
+    );
+  });
+
+  test("resolves --output against the working directory", async () => {
+    expect((await parseReview(["-o", "review.md"]))?.output).toBe(resolve("review.md"));
+  });
+
+  test("rejects --output in a folder that does not exist", async () => {
+    const program = createProgram(async () => {}).exitOverride().configureOutput({ writeErr: () => {} });
+    program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
+    await expect(program.parseAsync(["review", "-o", "missing-folder/review.md"], { from: "user" })).rejects.toThrow(
+      "does not exist",
     );
   });
 
