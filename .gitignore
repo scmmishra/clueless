@@ -9,3 +9,6 @@ out/
 # Review snapshots
 clueless-snapshot-*/
 .clueless/
+
+# Local discussion notes
+notes/
