@@ -4,7 +4,7 @@ This contract applies to every Clueless reviewer. It comes last in the prompt. I
 
 ## What to report
 
-Report findings at the problem, approach, or pattern level. Leave out single nitpicks and local defects. A single instance of a style, naming, or comment issue is a nitpick. A pattern of them across the change can be a finding.
+Report defects, and findings at the problem, approach, or pattern level. Leave out single nitpicks. A single instance of a style, naming, or comment issue is a nitpick. A pattern of them across the change can be a finding.
 
 Fewer, stronger findings are better than many small ones. An empty findings list is a valid result.
 
@@ -27,7 +27,7 @@ Each finding has these fields. Every string must be non-empty.
 - `level`: one of `problem`, `approach`, or `code`.
   - `problem`: the change solves a larger or different problem than the outcome needs.
   - `approach`: a different mechanism or placement would serve the outcome better.
-  - `code`: a pattern in the code, inside an approach that stands.
+  - `code`: a defect, or a pattern in the code, inside an approach that stands.
 - `file`: the path of the main production file, relative to the repository root.
 - `lines`: the line range in `file` at the reviewed commit. Use line numbers from the file itself, not positions in `changes.diff`. Read the file to confirm the range. `start` and `end` are positive integers. `end` is greater than or equal to `start`.
 - `challengedDecision`: the decision you question, in one sentence.
@@ -39,5 +39,6 @@ Each finding has these fields. Every string must be non-empty.
 - `consequence`: what this decision costs, or what it makes harder.
 - `alternative`: the concrete approach you recommend instead.
 - `tradeoff`: what the alternative costs or gives up, including the cost of switching now.
+- `basis`: optional. `grounded` when the finding rests on something you can cite in the repo, the change or its description. `judgement` when it rests on design quality alone. Leave it out unless your guidance asks for it.
 
 The format has no fields for severity, scores, summaries, diagrams, or notes. If the guidance above asks for these, leave them out.

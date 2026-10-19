@@ -17,8 +17,10 @@ const SYSTEM_PROMPT = `You compile findings from several independent code review
 Group findings that challenge the same decision. Keep every source finding id in exactly one group.
 Do not merge findings that only look similar but challenge different decisions.
 Keep distinct remedies separate. Record contradictions between reviewers instead of resolving them.
-Repetition is not evidence of correctness. Several reviewers agreeing does not make a finding stronger.
-Set priority by the size of the consequence for the codebase, not by how many reviewers raised it.
+Several reviewers raising the same decision is a confidence signal, not proof.
+Set priority by the size of the consequence for the codebase. A defect that breaks behaviour today is high priority.
+When two groups have a similar consequence, give the one more reviewers raised the higher priority.
+A group whose findings all have basis judgement gets a lower priority than a grounded group with a similar consequence.
 Write each summary as one plain sentence of at most 20 words that names the challenged decision.
 For each group, merge the source findings into one decision, one consequence and one tradeoff.
 Write evidence as a list with one bullet per distinct fact. Drop facts that repeat another bullet.
@@ -60,7 +62,8 @@ function highestLevel(sources: readonly Finding[]): Level {
   return sources.reduce<Level>((best, finding) => (LEVEL_ORDER[finding.level] < LEVEL_ORDER[best] ? finding.level : best), "code");
 }
 
-// Drops unknown ids, puts any finding the model left out into its own group, and sorts by level then priority.
+// Drops unknown ids, puts any finding the model left out into its own group, and sorts by priority then level.
+// Priority comes first so a high-priority defect at code level is not listed below medium approach findings.
 function reconcile(compiled: z.infer<typeof CompiledFindingsSchema>, findings: readonly Finding[]): CompiledFindings {
   const byId = new Map(findings.map((finding) => [finding.id, finding]));
   const seen = new Set<string>();
@@ -73,7 +76,7 @@ function reconcile(compiled: z.infer<typeof CompiledFindingsSchema>, findings: r
   const missing = findings.filter((finding) => !seen.has(finding.id));
   return {
     groups: [...groups, ...ungrouped(missing).groups].sort(
-      (a, b) => LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level] || PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority],
+      (a, b) => PRIORITY_ORDER[a.priority] - PRIORITY_ORDER[b.priority] || LEVEL_ORDER[a.level] - LEVEL_ORDER[b.level],
     ),
   };
 }
