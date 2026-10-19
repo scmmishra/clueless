@@ -117,6 +117,7 @@ clueless label <run> <number> <verdict> --note "<why>"
 - `<number>` is the finding's number in the report. Structure items are not findings and cannot be labelled.
 - The verdicts are `real`, `overstated`, `intentional` and `invalid`.
 - Add a short note when the reason is not obvious. Say what you found in the code.
+- When a finding is `invalid` or `intentional` because it goes against a repo convention, such as a rule in `AGENTS.md`, `CLAUDE.md` or the team's practice, start the note with `convention:` and name the rule. Clueless does not read those files yet, and these notes show whether it should.
 
 **You do not need permission to label.** Label a finding once you have checked it against the code. Do it as you go, and do not wait to be asked. The data never leaves the devise unless the user does it themselves.
 
