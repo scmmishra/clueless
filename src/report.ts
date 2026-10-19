@@ -26,6 +26,14 @@ export type ReportInput = {
 // Long lines are hard to read even on wide terminals.
 const MAX_TERMINAL_COLUMNS = 100;
 const DEBUG_NOTICE = "**Debug run: Haiku at the lowest effort. Not a real review.**";
+// People and agents both read the report, and neither knows Clueless's conventions. Shown only when there is something
+// to act on.
+export const READING_GUIDE = [
+  "**How to read this review.** Findings are questions, not verdicts. Check each one against the code before acting on it.",
+  "Start with Structure, if present: it names the larger problems behind several findings, and fixing one can remove or",
+  "shrink those findings. Findings are ordered by priority. \"Raised by\" several reviewers means more confidence, not proof.",
+  "Items tagged `judgement` rest on design quality alone, so treat them as suggestions to discuss.",
+].join(" ");
 
 export function renderReport(input: ReportInput): string {
   const { prepared } = input;
@@ -39,6 +47,7 @@ export function renderReport(input: ReportInput): string {
     `Reviewed ${refs.currentBranch} (${short(refs.currentCommit)}) against ${refs.baseBranch} (merge base ${short(refs.mergeBase)}).`,
     `${plural(prepared.changedFiles.length, "changed file")}, ${plural(prepared.commits.length, "commit")}.`,
     ...(input.debug ? ["", DEBUG_NOTICE] : []),
+    ...(groups.length > 0 ? ["", READING_GUIDE] : []),
     "",
     "## Assessment",
     "",
