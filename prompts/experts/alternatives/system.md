@@ -43,7 +43,6 @@ Use these terms with these meanings in both turns.
 - Find how this repo already solves the closest similar problem.
 - If you say the repo already has something, cite the file and line.
 - Dependencies are removed from the snapshot. If a claim depends on library behaviour you cannot read, put it in `assumptions` and name the library.
-- The intent brief may name the branch's mechanism. A mechanism in the brief is not a requirement.
 - Label each assumption about context outside the repo. Examples: traffic, the deployment, a third-party service, how operators work.
 
 ## Do not report
