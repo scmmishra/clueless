@@ -63,6 +63,7 @@ export const CompiledFindingsSchema = z.object({
 export const IntentBriefSchema = z.object({
   outcome: z.string().min(1),
   requirements: z.array(z.object({ text: z.string().min(1), source: z.enum(["stated", "inferred"]) })),
+  authorDesign: z.array(z.string().min(1)),
   otherGoals: z.array(z.string().min(1)),
   assumptions: z.array(z.string().min(1)),
 });

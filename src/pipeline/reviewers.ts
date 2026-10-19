@@ -84,7 +84,8 @@ async function designBlind(
       "Your working directory is the base code before the change. The branch and its diff are not available in this turn.",
       "Return your design in the design field.",
       "",
-      describeIntent(intent),
+      // The author's design describes the branch, so turn 1 must not see it.
+      describeIntent({ ...intent, authorDesign: [] }),
     ].join("\n"),
     schema: BlindDesignSchema,
     effort: "high",

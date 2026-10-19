@@ -11,7 +11,11 @@ Read the diff, the commit messages, and any tests or documentation the change to
 Write the outcome as the change in behaviour that a user or operator sees.
 Do not name the mechanism the branch uses. Reviewers will judge the mechanism, so the outcome must leave room for other mechanisms.
 List each requirement and mark its source.
+A requirement says what must be true for any mechanism that reaches the outcome. Write it so a reviewer can check the branch against it.
+Do not write a requirement as a claim that the branch already meets it.
 A requirement is stated when the author's description, a commit message, a base-branch test, or the docs say it. Otherwise it is inferred.
+The author may describe how the branch works: a method, parameter, class, query, table, or job. Put each such choice in authorDesign, not in requirements.
+If a requirement only holds because of the branch's mechanism, it is a design choice. Put it in authorDesign.
 Tests that existed on the base branch are stronger evidence of required behaviour than tests added on the branch.
 If the branch mixes separate goals, put the main goal in outcome and list the others in otherGoals.
 List any fact you assumed in assumptions.`;
@@ -78,6 +82,7 @@ export function intentFromAuthor(description: AuthorDescription): IntentBrief {
   return {
     outcome: description.text,
     requirements: [],
+    authorDesign: [],
     otherGoals: [],
     assumptions: [],
     userSupplied: true,
