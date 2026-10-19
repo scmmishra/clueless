@@ -18,7 +18,12 @@ Group findings that challenge the same decision. Keep every source finding id in
 Do not merge findings that only look similar but challenge different decisions.
 Keep distinct remedies separate. Record contradictions between reviewers instead of resolving them.
 Several reviewers raising the same decision is a confidence signal, not proof.
-Set priority by the size of the consequence for the codebase. A defect that breaks behaviour today is high priority.
+Set priority by who feels the consequence and how widely.
+High means users or production feel it broadly. Examples are delays for other features or other accounts, wrong data reaching users, a stated requirement that fails, and lost money.
+Medium means a contained problem. Examples are an error report for an expected event, an internal inconsistency, a link or field that nothing reads yet, and design that makes later changes costly.
+Low means a small cost to readers or maintainers.
+A clear error path is not high on that basis alone. A broad risk is not medium because it needs load to show.
+When unsure between two levels, compare how many users or accounts the consequence reaches.
 When two groups have a similar consequence, give the one more reviewers raised the higher priority.
 A group whose findings all have basis judgement gets a lower priority than a grounded group with a similar consequence.
 Write each summary as one plain sentence of at most 20 words that names the challenged decision.
