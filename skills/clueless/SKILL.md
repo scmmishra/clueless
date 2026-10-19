@@ -16,7 +16,7 @@ A review is slow and expensive. Follow these rules.
    - A one-line change: under $1, and about a minute.
    - A medium branch of about 20 files: $1 to $6, and 3 to 6 minutes.
    - A large branch of 50 files or more: $10 to $15, and about 10 minutes.
-   - `--model sonnet` costs about a quarter as much as the default Opus. It is a good choice for small changes.
+   - `--model sonnet` costs about a quarter as much as the default Opus, with less depth.
 3. **Do not run it on unfinished work.** Check for signs that the feature is not done. Check `git status` for uncommitted changes. Look for a branch name, commit messages, or conversation that says WIP, "in progress", or "partial". Look for TODOs and failing tests in the change. If you see any, tell the user and ask whether to wait. If the user still wants the review, run it.
 4. **Clueless reviews committed code only.** Uncommitted changes are not in the review. If there are any, tell the user so they know what the review does not cover.
 
@@ -33,14 +33,21 @@ clueless review <branch> -o review.md
 - **Fetch first when the base may be old.** Clueless never fetches. If the branch has a pull request, or you know the base moved, run `git fetch origin <base> <branch>`, and review `origin/<branch>`. A stale base makes the review cover other people's changes. If the report lists far more changed files than the pull request has, that is why. Fetch and run again.
 - The author's description comes from the branch's pull request. Pass `--intent "<text>"` when there is none or it is out of date, the intent has to document the goal of the change being worked on, and does not have to state what is obvious from the code
 
-Choose options by the size of the change:
+## Keep the configuration consistent
 
-| Option | Use it for |
+Prefer the defaults: `clueless review <branch> -o review.md`.
+
+- Results vary across models and reasoning levels. Runs with different settings cannot be compared, and labels from them lose their value. A consistent configuration matters more than the best one.
+- The one change you may make is `--model sonnet`, when you are confident the change is small and simple. Once you pick a model for a branch, use the same model for every run on that branch.
+- Do not change `--reasoning`, and do not use `--only` or `--fresh-intent`, unless the user asks for them by name.
+- Say in your summary which model the run used.
+
+| Option | What it does |
 |---|---|
-| `--model sonnet` | Small or search-heavy changes. Cheaper, with less depth. |
-| `--reasoning high` | When the user wants more depth and accepts the cost. |
-| `--only <names>` | A partial review. It takes reviewer names or a layer: `approach`, `generalists`, `specialists`. Say that the review is partial. |
-| `--fresh-intent` | The intent brief is reused for the same commit and description. Use this to infer it again. |
+| `--model sonnet` | Runs the reviewers on Sonnet. Cheaper, with less depth. |
+| `--reasoning <level>` | Changes the reviewers' effort. Only when the user asks. |
+| `--only <names>` | Runs part of the panel, by reviewer name or layer. Only when the user asks. Say the review is partial. |
+| `--fresh-intent` | Infers the intent brief again instead of reusing it. Only when the user asks. |
 
 Do not use `--debug` for a real review. It runs on a small model and is only a test of the setup.
 
