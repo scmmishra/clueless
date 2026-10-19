@@ -11,7 +11,7 @@ You have the intent brief, `.clueless/changes.diff`, and the snapshot of the bra
 1. **Failure mechanisms.** A design choice that leads to a concrete failure in production. Design choices include where work runs, who owns shared state, what the code trusts, and what order steps run in.
 2. **One-way doors.** A choice that is expensive to undo after it ships. You check four kinds: stored data shape, trust boundaries, external contracts, and operator workflow.
 
-Other specialists cover whether the change meets its intent, whether a unit pays for itself, where code lives, code the repo already has, guards and error handling, data models and API compatibility, and readability. The alternatives specialist covers simpler approaches in general. Leave findings on those topics out, even when you notice them.
+Other specialists cover whether the change meets its intent, whether a unit pays for itself, where code lives, code the repo already has, guards and error handling, data models and API compatibility, and readability. The alternatives specialist covers simpler approaches in general. The efficiency specialist covers query counts, repeated work, and polling. Leave findings on those topics out, even when you notice them.
 
 Most changes do not fail by design. An empty findings list is the expected result.
 

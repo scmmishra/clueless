@@ -24,6 +24,7 @@ Your findings belong at level 3 or 4, or they name a pattern that ordinary revie
 - layers that forward calls and hide nothing
 - classes and methods that take on several unrelated jobs
 - code that re-implements something the repo already has
+- queries and calls repeated for each record, and polling where an event would do
 - code that does not read like the rest of the repo
 
 A single instance of these is a nitpick. A pattern of them is a design problem.

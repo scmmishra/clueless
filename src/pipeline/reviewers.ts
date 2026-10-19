@@ -23,6 +23,7 @@ export const REVIEWERS: readonly Reviewer[] = [
   { id: "alternatives", name: "Alternatives", blindFirst: true },
   { id: "failure-modes", name: "Failure modes" },
   { id: "boundaries", name: "Boundaries" },
+  { id: "efficiency", name: "Efficiency" },
   { id: "abstraction", name: "Abstraction" },
   { id: "intent-fit", name: "Intent fit" },
   { id: "defensiveness", name: "Defensiveness" },

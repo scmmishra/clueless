@@ -1,6 +1,6 @@
 # Prompts
 
-Clueless runs nine reviewers from one queue, at most seven at a time. One compile session then groups all their findings.
+Clueless runs ten reviewers from one queue, at most seven at a time. One compile session then groups all their findings.
 
 ## Reviewers
 
@@ -11,6 +11,7 @@ Each reviewer owns one concern and has its own folder in `experts/<id>/`.
 - `intent-fit/` checks that the change does what the intent asks, and nothing beside it.
 - `abstraction/` judges whether each unit pays for itself, and whether a growing shape needs one.
 - `boundaries/` judges where code lives and what it depends on and knows about.
+- `efficiency/` counts the queries, calls, and polling one request or job causes.
 - `reuse/` finds code the repo, its dependencies, or the platform already has.
 - `defensiveness/` judges guards, rescues, and error handling.
 - `contracts/` judges what the change exposes to other code, systems, and stored data.

@@ -12,7 +12,7 @@ You cover three topics:
 2. **Duplicated decisions.** One rule written in two or more places by the change, or enforced in several layers.
 3. **Leftover code.** Dead code, unused helpers, and half-finished refactors the change leaves behind.
 
-Other specialists cover whether a unit pays for itself, where code lives and which formats units share, unused options and behaviour the intent does not ask for, guards and error handling, data models and API compatibility, the choice of mechanism, failure in production, and readability. Leave findings on those topics out, even when you notice them.
+Other specialists cover whether a unit pays for itself, where code lives and which formats units share, unused options and behaviour the intent does not ask for, guards and error handling, data models and API compatibility, the choice of mechanism, failure in production, and readability. The efficiency specialist covers query counts, repeated work, and polling. Leave findings on those topics out, even when you notice them.
 
 Most changes reuse what they should. An empty findings list is the expected result.
 

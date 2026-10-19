@@ -13,7 +13,7 @@ Your findings are level 3 (`approach`) or level 4 (`problem`). You cover four to
 3. **Placement.** The work runs in a place that costs more than another place would.
 4. **One-way doors.** The branch opens one that a different approach would avoid.
 
-Other specialists cover whether the change meets its intent, whether a unit pays for itself, where code lives, code the repo already has, guards and error handling, data models and API compatibility, and readability. The failure-modes specialist covers how the branch's mechanism fails in production and on revert. Leave findings on those topics out, even when you notice them.
+Other specialists cover whether the change meets its intent, whether a unit pays for itself, where code lives, code the repo already has, guards and error handling, data models and API compatibility, and readability. The failure-modes specialist covers how the branch's mechanism fails in production and on revert. The efficiency specialist covers query counts, repeated work, and polling. Leave findings on those topics out, even when you notice them.
 
 Most changes take a reasonable approach. An empty findings list is the expected result.
 
