@@ -65,7 +65,7 @@ describe("History", () => {
     const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: true });
     run.recordSession(session("97", "shared prompt"));
     run.recordSession(session("brooks-lint", "shared prompt"));
-    run.recordSession({ ...session("a1-alternatives", "own prompt"), usage: undefined, error: "timed out after 900s" });
+    run.recordSession({ ...session("alternatives", "own prompt"), usage: undefined, error: "timed out after 900s" });
     run.recordFindings({
       reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
       compile: {
@@ -99,7 +99,7 @@ describe("History", () => {
       report: "# Clueless review\n",
     });
     expect(db.query("SELECT COUNT(*) AS count FROM prompts").get()).toEqual({ count: 3 });
-    expect(db.query("SELECT cost_usd, error FROM sessions WHERE name = 'a1-alternatives'").get()).toEqual({
+    expect(db.query("SELECT cost_usd, error FROM sessions WHERE name = 'alternatives'").get()).toEqual({
       cost_usd: null,
       error: "timed out after 900s",
     });

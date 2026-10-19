@@ -20,8 +20,8 @@ export type Reviewer = {
 // Ordered slowest first, so the reviewers that wait for a free slot are the quick ones.
 // Each specialist owns one concern. See prompts/experts/<id>/system.md.
 export const REVIEWERS: readonly Reviewer[] = [
-  { id: "a1-alternatives", name: "Alternatives", blindFirst: true },
-  { id: "a2-failure-modes", name: "Failure modes" },
+  { id: "alternatives", name: "Alternatives", blindFirst: true },
+  { id: "failure-modes", name: "Failure modes" },
   { id: "boundaries", name: "Boundaries" },
   { id: "abstraction", name: "Abstraction" },
   { id: "intent-fit", name: "Intent fit" },

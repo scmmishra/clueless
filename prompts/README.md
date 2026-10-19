@@ -6,8 +6,8 @@ Clueless runs nine reviewers from one queue, at most seven at a time. One compil
 
 Each reviewer owns one concern and has its own folder in `experts/<id>/`.
 
-- `a1-alternatives/` designs from the intent and the merge base before it sees the branch (`turn-1.md`), then compares the branch with that design (`turn-2.md`).
-- `a2-failure-modes/` runs a design-level pre-mortem.
+- `alternatives/` designs from the intent and the merge base before it sees the branch (`turn-1.md`), then compares the branch with that design (`turn-2.md`).
+- `failure-modes/` runs a design-level pre-mortem.
 - `intent-fit/` checks that the change does what the intent asks, and nothing beside it.
 - `abstraction/` judges whether each unit pays for itself, and whether a growing shape needs one.
 - `boundaries/` judges where code lives and what it depends on and knows about.
