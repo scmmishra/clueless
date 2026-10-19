@@ -38,7 +38,8 @@ function group(id: string, sourceFindingIds: string[]): CompiledGroup {
 }
 
 function item(kind: SynthesisItem["kind"], groups: number[]): SynthesisItem {
-  return { kind, title: "A cause.", groups, evidence: "Code.", direction: "Change it.", wouldBeWrongIf: "It is not." };
+  const cause = kind === "cause" ? { level: "structure" as const, counterfactual: "Groups would go." } : {};
+  return { kind, title: "A cause.", groups, evidence: "Code.", direction: "Change it.", wouldBeWrongIf: "It is not.", ...cause };
 }
 
 describe("synthesis", () => {
@@ -63,6 +64,12 @@ describe("synthesis", () => {
       ["cause", [1, 2]],
       ["tension", [2, 3]],
     ]);
+  });
+
+  test("drops a cause that does not say which groups would go", () => {
+    const { counterfactual, ...withoutCounterfactual } = item("cause", [1, 2]);
+    expect(counterfactual).toBeDefined();
+    expect(validItems([withoutCounterfactual], 2)).toEqual([]);
   });
 
   test("reports at most three items", () => {

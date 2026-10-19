@@ -68,12 +68,14 @@ function describeGroups(groups: readonly CompiledGroup[], findings: readonly Fin
   );
 }
 
-// Drops items that cite unknown groups or too few of them, so the report only shows connections the groups support.
+// Drops items that cite unknown groups or too few of them, and causes that do not say which groups would go, so the
+// report only shows connections the groups support.
 export function validItems(items: readonly SynthesisItem[], groupCount: number): SynthesisItem[] {
   return items
     .map((item) => ({ ...item, groups: [...new Set(item.groups)] }))
     .filter((item) => item.groups.every((number) => number >= 1 && number <= groupCount))
     .filter((item) => (item.kind === "tension" ? item.groups.length === 2 : item.groups.length >= 2))
+    .filter((item) => item.kind === "tension" || Boolean(item.counterfactual && item.level))
     .slice(0, MAX_ITEMS);
 }
 

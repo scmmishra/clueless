@@ -73,7 +73,7 @@ export function renderReport(input: ReportInput): string {
 
 // Group numbers match the numbered findings below the section.
 function renderSynthesisItem(item: SynthesisItem, number: number): string[] {
-  const label = item.kind === "tension" ? "Tension" : `Cause (${item.level ?? "unspecified level"})`;
+  const label = item.kind === "tension" ? "Tension" : `Cause (${item.level})`;
   const groups = item.groups.map((group) => `${group}`).join(", ");
   const lines = [`### S${number}. ${item.title}`, "", `${label} · findings ${groups}`, ""];
   if (item.counterfactual) lines.push(`**If this changed:** ${item.counterfactual}`, "");

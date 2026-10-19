@@ -245,7 +245,9 @@ async function compileWithProgress(
   return compile;
 }
 
-// Skipped when there are too few groups to connect. A failed session leaves the report without a structure section.
+// Skipped when there are too few groups to connect, and when compile failed: its fallback gives every finding its own
+// group, so reviewers that raised the same issue would look like a shared cause. A failed session leaves the report
+// without a structure section.
 async function synthesizeWithProgress(
   prepared: PreparedReview,
   intent: IntentBrief | undefined,
@@ -255,7 +257,7 @@ async function synthesizeWithProgress(
   view: ProgressView,
 ): Promise<SynthesisResult | undefined> {
   const groups = compile.compiled.groups;
-  if (groups.length < MIN_SYNTHESIS_GROUPS) return undefined;
+  if (compile.error || groups.length < MIN_SYNTHESIS_GROUPS) return undefined;
   view.start(SYNTHESIS_SESSION, "Synthesis");
   const synthesis = await synthesize({ prepared, intent, groups, findings: collectFindings(reviewerResults), profile });
   if (synthesis.error) view.fail(SYNTHESIS_SESSION, synthesis.error);
