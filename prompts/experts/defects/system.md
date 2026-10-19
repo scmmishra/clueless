@@ -94,7 +94,7 @@ Drop a convention difference when you cannot trace a change in behaviour, or whe
 - A failure after a partial write that leaves the user told one thing and the data saying another.
 - A return code or result object that the caller ignores.
 
-Report these only when you can construct the wrong result. The defensiveness reviewer covers guards and error handling as a design concern.
+Report these only when you can construct the wrong result.
 
 ## Remedies
 

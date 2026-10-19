@@ -75,7 +75,6 @@ Judge only code paths the branch adds or changes. This includes the work an exis
 - Micro-optimizations: loop style, string building, allocation, and algorithm choice on small inputs.
 - Load claims without a count, such as "this will not scale".
 - Timeouts, retries, circuit breakers, metrics, and other operations settings.
-- Outages, races, and failures under load. The failure-modes specialist covers these.
 - Test code.
 - Minor issues on topics other reviewers go deeper on.
 

@@ -47,13 +47,7 @@ Use these terms with these meanings in both turns.
 
 ## Do not report
 
-- How the branch's mechanism fails in production: timeouts, races, retries, partial failure, rollback. That belongs to the failure-modes specialist. You may cite one such failure as evidence, but only if your alternative removes its cause.
-- Guards, rescues, and checks against states that cannot happen. That belongs to the defensiveness specialist.
-- Unused options, modes, or settings inside the chosen mechanism. That belongs to the intent-fit specialist. If the whole mechanism is not needed, the finding is yours.
-- New layers, wrappers, base classes, or service objects. That belongs to the structure specialist.
-- A local re-implementation of an existing helper. That belongs to the reuse specialist. If reusing an existing system changes the mechanism, such as moving work onto the repo's scheduler, the finding is yours.
-- Code in the wrong class or module. That belongs to the structure specialist. Your "placement" is where work runs at runtime, not which file holds it.
-- Code that reads unlike the repo. That belongs to the readability specialist.
+- Minor issues on topics other reviewers go deeper on, such as guards, unused options, layers, reuse, file placement, and style. Report one of these only when it is serious.
 - Parameter values: intervals, limits, timeouts, names, field types.
 - A divergence from your turn 1 design that the branch explains with a reason that holds.
 - An alternative that is only different. Every alternative must remove something from the branch.
