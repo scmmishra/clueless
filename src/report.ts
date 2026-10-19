@@ -77,6 +77,7 @@ function renderSynthesisItem(item: SynthesisItem, number: number): string[] {
   const groups = item.groups.map((group) => `${group}`).join(", ");
   const lines = [`### S${number}. ${item.title}`, "", `${label} · findings ${groups}`, ""];
   if (item.counterfactual) lines.push(`**If this changed:** ${item.counterfactual}`, "");
+  if (item.remains) lines.push(`**What remains:** ${item.remains}`, "");
   lines.push(`**Evidence:** ${item.evidence}`, "");
   lines.push(`**${item.kind === "tension" ? "Position" : "Direction"}:** ${item.direction}`, "");
   lines.push(`**Would be wrong if:** ${item.wouldBeWrongIf}`, "");

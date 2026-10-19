@@ -69,6 +69,8 @@ export const SynthesisItemSchema = z.object({
   level: z.enum(["decision", "assumption", "structure", "transition", "fit"]).optional(),
   groups: z.array(z.number().int().positive()),
   counterfactual: z.string().min(1).optional(),
+  // What part of each cited group the fix leaves behind, since a group is often only partly a symptom.
+  remains: z.string().min(1).optional(),
   evidence: z.string().min(1),
   direction: z.string().min(1),
   wouldBeWrongIf: z.string().min(1),
