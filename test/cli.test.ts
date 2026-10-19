@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
+import { SONNET_MODEL } from "../src/agent.ts";
 import { createProgram, recordSafely, type Recording, type ReviewOptions } from "../src/cli.ts";
 import type { ProgressView } from "../src/progress.ts";
 
@@ -9,6 +10,13 @@ async function parseReview(args: string[]): Promise<ReviewOptions | undefined> {
     received = options;
   }).parseAsync(["review", ...args], { from: "user" });
   return received;
+}
+
+// Throws on invalid arguments instead of exiting the process.
+async function parseReviewStrictly(args: string[]): Promise<void> {
+  const program = createProgram(async () => {}).exitOverride().configureOutput({ writeErr: () => {} });
+  program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
+  await program.parseAsync(["review", ...args], { from: "user" });
 }
 
 describe("clueless review arguments", () => {
@@ -28,9 +36,7 @@ describe("clueless review arguments", () => {
   });
 
   test("rejects an unknown reviewer in --only", async () => {
-    const program = createProgram(async () => {}).exitOverride().configureOutput({ writeErr: () => {} });
-    program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
-    await expect(program.parseAsync(["review", "--only", "contract"], { from: "user" })).rejects.toThrow(
+    await expect(parseReviewStrictly(["--only", "contract"])).rejects.toThrow(
       "Unknown reviewer contract",
     );
   });
@@ -40,11 +46,35 @@ describe("clueless review arguments", () => {
   });
 
   test("rejects --output in a folder that does not exist", async () => {
-    const program = createProgram(async () => {}).exitOverride().configureOutput({ writeErr: () => {} });
-    program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
-    await expect(program.parseAsync(["review", "-o", "missing-folder/review.md"], { from: "user" })).rejects.toThrow(
+    await expect(parseReviewStrictly(["-o", "missing-folder/review.md"])).rejects.toThrow(
       "does not exist",
     );
+  });
+
+  test("maps --model short names to model IDs and keeps full IDs", async () => {
+    expect((await parseReview(["--model", "sonnet"]))?.model).toBe(SONNET_MODEL);
+    expect((await parseReview(["--model", "claude-opus-5-5"]))?.model).toBe("claude-opus-5-5");
+  });
+
+  test("rejects an unknown --model", async () => {
+    await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow("Choose from opus, sonnet, haiku");
+  });
+
+  test("accepts each effort level in --reasoning", async () => {
+    for (const level of ["low", "medium", "high", "xhigh", "max"] as const) {
+      expect((await parseReview(["--reasoning", level]))?.reasoning).toBe(level);
+    }
+  });
+
+  test("rejects an unknown --reasoning level", async () => {
+    await expect(parseReviewStrictly(["--reasoning", "extreme"])).rejects.toThrow(
+      "Choose from low, medium, high, xhigh, max",
+    );
+  });
+
+  test("rejects --debug with --model or --reasoning", async () => {
+    await expect(parseReviewStrictly(["--debug", "--model", "sonnet"])).rejects.toThrow("cannot be used with");
+    await expect(parseReviewStrictly(["--reasoning", "high", "--debug"])).rejects.toThrow("cannot be used with");
   });
 
   test("accepts both branches", async () => {

@@ -1,8 +1,17 @@
 #!/usr/bin/env bun
 import { existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import { Command, InvalidArgumentError } from "commander";
-import { DEFAULT_PROFILE, HAIKU_MODEL, lowestEffort, type SessionProfile, type SessionStats } from "./agent.ts";
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
+import { Command, InvalidArgumentError, Option } from "commander";
+import {
+  DEFAULT_PROFILE,
+  HAIKU_MODEL,
+  lowestEffort,
+  OPUS_MODEL,
+  SONNET_MODEL,
+  type SessionProfile,
+  type SessionStats,
+} from "./agent.ts";
 import { History, type RunLog } from "./history.ts";
 import { compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import {
@@ -15,9 +24,16 @@ import {
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { findPullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
-import { REVIEWERS, runReviewers, selectReviewers, type Reviewer, type ReviewerResult } from "./pipeline/reviewers.ts";
+import {
+  REVIEWER_EFFORT,
+  REVIEWERS,
+  runReviewers,
+  selectReviewers,
+  type Reviewer,
+  type ReviewerResult,
+} from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
-import { formatCost, plural } from "./format.ts";
+import { formatCost, formatModelEffort, plural } from "./format.ts";
 import { formatForStdout, renderReport } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
@@ -25,6 +41,8 @@ import type { PreparedReview } from "./pipeline/prepare.ts";
 const INTERRUPTED_EXIT_CODE = 130;
 // SIGHUP arrives when the terminal closes.
 const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
+const MODEL_NAMES: Record<string, string> = { opus: OPUS_MODEL, sonnet: SONNET_MODEL, haiku: HAIKU_MODEL };
+const EFFORT_LEVELS: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 
 export type ReviewOptions = {
   currentBranch: string;
@@ -38,6 +56,9 @@ export type ReviewOptions = {
   freshIntent?: boolean;
   // Writes the report to this file instead of stdout.
   output?: string;
+  // The model and effort for the reviewer sessions. Intent and compile keep their own.
+  model?: string;
+  reasoning?: EffortLevel;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -61,6 +82,22 @@ function parseOutputPath(value: string): string {
   return path;
 }
 
+// Accepts a short name or a full Claude model ID.
+function parseModel(value: string): string {
+  const model = MODEL_NAMES[value] ?? (value.startsWith("claude-") ? value : undefined);
+  if (!model) {
+    const names = Object.keys(MODEL_NAMES).join(", ");
+    throw new InvalidArgumentError(`Choose from ${names}, or a full model ID such as ${OPUS_MODEL}.`);
+  }
+  return model;
+}
+
+function parseEffort(value: string): EffortLevel {
+  const effort = EFFORT_LEVELS.find((level) => level === value);
+  if (!effort) throw new InvalidArgumentError(`Choose from ${EFFORT_LEVELS.join(", ")}.`);
+  return effort;
+}
+
 export function createProgram(onReview: ReviewHandler = runReview): Command {
   const program = new Command()
     .name("clueless")
@@ -72,15 +109,33 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
     .argument("[current-branch]", "branch to review", DEFAULT_CURRENT_BRANCH)
     .argument("[base-branch]", "branch to compare against (default: the remote's default branch)")
     .option("--intent <text>", "what the change is meant to do (default: the branch's pull request title and body)")
-    .option("--debug", "run every session on Haiku at the lowest effort, to test the pipeline cheaply")
+    .addOption(
+      new Option("--debug", "run every session on Haiku at the lowest effort, to test the pipeline cheaply")
+        // Debug fixes the model and effort for every session.
+        .conflicts(["model", "reasoning"]),
+    )
     .option("--only <ids>", "run only these reviewers, comma-separated, to test them cheaply", parseReviewerIds)
     .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
+    .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)
+    .option(
+      "--reasoning <level>",
+      `reviewer effort: ${EFFORT_LEVELS.join(", ")} (default: ${REVIEWER_EFFORT})`,
+      parseEffort,
+    )
     .action(
       async (
         currentBranch: string,
         baseBranch: string | undefined,
-        flags: { debug?: boolean; intent?: string; only?: Reviewer[]; freshIntent?: boolean; output?: string },
+        flags: {
+          debug?: boolean;
+          intent?: string;
+          only?: Reviewer[];
+          freshIntent?: boolean;
+          output?: string;
+          model?: string;
+          reasoning?: EffortLevel;
+        },
       ) => {
         await onReview({
           currentBranch,
@@ -90,6 +145,8 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
           only: flags.only,
           freshIntent: flags.freshIntent,
           output: flags.output,
+          model: flags.model,
+          reasoning: flags.reasoning,
         });
       },
     );
@@ -106,6 +163,12 @@ async function sessionProfile(
   const effort = await lowestEffort(HAIKU_MODEL);
   view.note(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}. Not a real review.`);
   return { model: HAIKU_MODEL, effort, onSessionEnd };
+}
+
+// --model and --reasoning change only the reviewer sessions. The effort is always set, so the report can name it.
+function reviewerProfile(profile: SessionProfile, options: ReviewOptions): SessionProfile {
+  const effort = options.reasoning ?? (profile.effort === undefined ? REVIEWER_EFFORT : profile.effort);
+  return { ...profile, model: options.model ?? profile.model, effort };
 }
 
 function intentDetail(intent: IntentBrief): string {
@@ -146,7 +209,7 @@ async function reviewWithBoard(
   view: ProgressView,
 ): Promise<ReviewerResult[]> {
   view.beginBoard(
-    "Review",
+    `Review · ${formatModelEffort(profile.model, profile.effort)}`,
     reviewers.map((reviewer) => ({ key: reviewer.id, label: reviewer.id })),
   );
   const results = await runReviewers(prepared, {
@@ -305,7 +368,8 @@ async function reviewAndReport(
       view.fail("intent", `${description ? "using the description as is" : "continuing without it"}: ${intentError}`);
     }
 
-    const reviewerResults = await reviewWithBoard(prepared, options.only ?? REVIEWERS, intent, profile, view);
+    const reviewers = reviewerProfile(profile, options);
+    const reviewerResults = await reviewWithBoard(prepared, options.only ?? REVIEWERS, intent, reviewers, view);
     const compile = await compileWithProgress(reviewerResults, profile, view);
     recordSafely(recording, view, () => run?.recordFindings({ reviewerResults, compile }));
 
@@ -326,6 +390,7 @@ async function reviewAndReport(
       compile,
       sessions: view.sessions,
       debug: options.debug,
+      reviewerSetup: formatModelEffort(reviewers.model, reviewers.effort),
       only: options.only?.map((reviewer) => reviewer.id),
     });
     if (options.output) {

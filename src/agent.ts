@@ -12,6 +12,7 @@ import { z } from "zod";
 import { BUILD_INFO } from "./build-info.ts";
 
 export const OPUS_MODEL = "claude-opus-5-5";
+export const SONNET_MODEL = "claude-sonnet-5-5";
 export const HAIKU_MODEL = "claude-haiku-5-5";
 export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
 

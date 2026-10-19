@@ -14,6 +14,8 @@ export type ReportInput = {
   compile: CompileResult;
   sessions: readonly SessionCost[];
   debug?: boolean;
+  // The model and effort the reviewers ran with.
+  reviewerSetup?: string;
   // Set when the run was limited to these reviewers.
   only?: readonly string[];
 };
@@ -159,6 +161,7 @@ function renderSessions(input: ReportInput): string[] {
       .filter((session) => session.name.startsWith(`${reviewerId}:`))
       .map((session) => `- ${session.name}${cost(session.name)}`);
   return [
+    ...(input.reviewerSetup ? [`Reviewers: ${input.reviewerSetup}`, ""] : []),
     `- intent: ${input.intentError ? "failed" : input.intent?.reusedFromRun ? "reused" : "done"}${cost("intent")}`,
     ...input.reviewerResults.flatMap((result) => [
       ...steps(result.reviewerId),
