@@ -21,17 +21,20 @@ export type Reviewer = {
 };
 
 // Ordered slowest first, so the reviewers that wait for a free slot are the quick ones.
-// Each specialist owns one concern. See prompts/experts/<id>/system.md.
+// The approach reviewers judge the whole change, the generalists overlap on purpose, and the specialists go deep on one
+// concern. See prompts/experts/<id>/system.md.
 export const REVIEWERS: readonly Reviewer[] = [
   { id: "alternatives", name: "Alternatives", blindFirst: true },
   { id: "failure-modes", name: "Failure modes" },
-  { id: "boundaries", name: "Boundaries" },
-  { id: "efficiency", name: "Efficiency" },
-  { id: "abstraction", name: "Abstraction" },
-  { id: "intent-fit", name: "Intent fit" },
-  { id: "defensiveness", name: "Defensiveness" },
-  { id: "contracts", name: "Contracts" },
+  { id: "codebase-health", name: "Codebase health" },
+  { id: "defects", name: "Defects" },
+  { id: "design", name: "Design" },
   { id: "reuse", name: "Reuse" },
+  { id: "structure", name: "Structure" },
+  { id: "efficiency", name: "Efficiency" },
+  { id: "contracts", name: "Contracts" },
+  { id: "defensiveness", name: "Defensiveness" },
+  { id: "intent-fit", name: "Intent fit" },
   { id: "readability", name: "Readability" },
 ];
 
@@ -113,7 +116,7 @@ async function designBlind(
 
 function openingLines(reviewer: Reviewer, design: string | undefined): string[] {
   if (design) return [loadExpertFile(reviewer.id, "turn-2.md"), "", "## Your turn 1 design", "", design];
-  return [`Review the change below as the ${reviewer.name} specialist.`];
+  return [`Review the change below as the ${reviewer.name} reviewer.`];
 }
 
 function reviewRequest(

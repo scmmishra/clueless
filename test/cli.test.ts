@@ -31,8 +31,8 @@ describe("clueless review arguments", () => {
   });
 
   test("selects the reviewers named in --only, in panel order", async () => {
-    const options = await parseReview(["--only", "reuse, contracts"]);
-    expect(options?.only?.map((reviewer) => reviewer.id)).toEqual(["contracts", "reuse"]);
+    const options = await parseReview(["--only", "contracts, reuse"]);
+    expect(options?.only?.map((reviewer) => reviewer.id)).toEqual(["reuse", "contracts"]);
   });
 
   test("rejects an unknown reviewer in --only", async () => {

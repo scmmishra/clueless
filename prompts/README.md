@@ -1,17 +1,27 @@
 # Prompts
 
-Clueless runs ten reviewers from one queue, at most seven at a time. One compile session then groups all their findings.
+Clueless runs twelve reviewers from one queue, at most seven at a time. One compile session then groups all their findings.
 
 ## Reviewers
 
-Each reviewer owns one concern and has its own folder in `experts/<id>/`.
+Each reviewer has its own folder in `experts/<id>/`. Reviewers overlap on purpose. Each one is a separate chance to catch an issue, and compile merges the duplicates.
+
+Approach reviewers judge the whole change:
 
 - `alternatives/` designs from the intent and the merge base before it sees the branch (`turn-1.md`), then compares the branch with that design (`turn-2.md`).
 - `failure-modes/` runs a design-level pre-mortem.
-- `intent-fit/` checks that the change does what the intent asks, and nothing beside it.
-- `abstraction/` judges whether each unit pays for itself, and whether a growing shape needs one.
-- `boundaries/` judges where code lives and what it depends on and knows about.
+
+Generalists are broad:
+
+- `defects/` finds behaviour that is wrong today. Its rules come from the 97 skills.
+- `design/` finds design decay across the change. Its rules come from brooks-lint.
+- `codebase-health/` judges the system around the change, as far as the change's reach. It may report findings that rest on design quality alone.
+
+Specialists go deep on one concern:
+
+- `structure/` judges where code lives, what it depends on, and whether each unit pays for itself.
 - `efficiency/` counts the queries, calls, and polling one request or job causes.
+- `intent-fit/` checks that the change does what the intent asks, and nothing beside it.
 - `reuse/` finds code the repo, its dependencies, or the platform already has.
 - `defensiveness/` judges guards, rescues, and error handling.
 - `contracts/` judges what the change exposes to other code, systems, and stored data.
