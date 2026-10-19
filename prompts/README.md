@@ -41,5 +41,5 @@ The specialist prompts take their rules from an inventory of the review skills l
 
 ## Editing rules
 
-- Keep worked examples out of Clueless's own prompts. Examples steer reviewers toward a known answer.
+- Keep worked examples out of Clueless's own prompts. Examples steer reviewers toward a known answer. The one exception is `shared/synthesis.md`, which shows the level of an item with two examples from domains unrelated to any reviewed branch.
 - Write plain sentences: one fact per sentence, active voice, no filler words.

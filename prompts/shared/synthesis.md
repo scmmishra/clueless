@@ -45,6 +45,20 @@ A group is often only partly a symptom. Part of its cost comes from the larger p
 
 For each item, state the counterfactual: what would be different in the codebase, what the next change of this kind would then look like, and which groups would go, shrink, or stay. Read the code that supports it.
 
+### What the level looks like
+
+These examples show the level of an item, not patterns to look for.
+
+Groups: a new endpoint skips the permission check. Another endpoint writes its own version of the check. A third uses the wrong role.
+
+- Restatement: "The permission check is duplicated across endpoints." A group already says this.
+- Larger problem: "Routes have no place to declare who may call them, so every new endpoint must remember to write its own check. With the rule declared on the route, the next endpoint gets it without effort. The missing check and the copy go. The wrong role remains, because it is a wrong rule, not a missing one."
+
+Groups: a report shows times in the wrong zone. An export rounds dates differently from the screen. A new helper converts between two time formats.
+
+- Restatement: "Time handling is inconsistent."
+- Larger problem: "Times are stored in two forms because a move to one form stopped halfway. Each new feature that reads a time picks one by chance. Finishing the move removes the helper and the export mismatch. The report bug shrinks to one wrong conversion."
+
 ### Tensions
 
 If two groups recommend changes that conflict, take a position, or name the condition that decides between them. Do not blend them into a compromise.
