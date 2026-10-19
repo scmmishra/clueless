@@ -130,3 +130,39 @@ describe("History", () => {
     db.close();
   });
 });
+
+describe("History.findIntent", () => {
+  const brief = {
+    outcome: "Admins can rotate SSO certificates.",
+    requirements: [],
+    authorDesign: [],
+    otherGoals: [],
+    assumptions: [],
+    userSupplied: false,
+  };
+  const key = { systemPrompt: "intent system", prompt: "intent request", model: "claude-haiku-5-5" };
+
+  async function recordIntentRun(history: History, error?: string) {
+    const run = await history.startRun({ prepared, model: key.model, debug: false });
+    run.recordSession({ ...session("intent", key.systemPrompt), prompt: key.prompt, error });
+    run.finish({ status: "completed", intent: brief, costUsd: 0.01 });
+    return run.id;
+  }
+
+  test("returns the brief of a run whose intent session used the same prompts and model", async () => {
+    const history = History.open(path);
+    const runId = await recordIntentRun(history);
+    expect(history.findIntent(key)).toEqual({ ...brief, reusedFromRun: runId });
+    history.close();
+  });
+
+  test("ignores a different prompt, a different model, and a failed intent session", async () => {
+    const history = History.open(path);
+    await recordIntentRun(history, "timed out");
+    expect(history.findIntent(key)).toBeUndefined();
+    await recordIntentRun(history);
+    expect(history.findIntent({ ...key, prompt: "another commit" })).toBeUndefined();
+    expect(history.findIntent({ ...key, model: "claude-opus-5-5" })).toBeUndefined();
+    history.close();
+  });
+});

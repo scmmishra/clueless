@@ -73,8 +73,13 @@ export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
 export type Priority = z.infer<typeof PrioritySchema>;
 // The pull request an intent brief's description came from.
 export type PullRequestRef = { number: number; url: string; headCommit: string };
-// Set by Clueless: userSupplied when the author described the change, pullRequest when that description is the PR's.
-export type IntentBrief = z.infer<typeof IntentBriefSchema> & { userSupplied: boolean; pullRequest?: PullRequestRef };
+// Set by Clueless: userSupplied when the author described the change, pullRequest when that description is the PR's,
+// reusedFromRun when the brief was copied from an earlier run's intent session.
+export type IntentBrief = z.infer<typeof IntentBriefSchema> & {
+  userSupplied: boolean;
+  pullRequest?: PullRequestRef;
+  reusedFromRun?: string;
+};
 export type Finding = z.infer<typeof FindingSchema>;
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 export type Level = z.infer<typeof LevelSchema>;

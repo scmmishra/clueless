@@ -61,8 +61,12 @@ export function renderReport(input: ReportInput): string {
 }
 
 function intentSource(intent: IntentBrief): string {
-  if (intent.pullRequest) return `from PR #${intent.pullRequest.number}`;
-  return intent.userSupplied ? "from the author" : "inferred";
+  const source = intent.pullRequest
+    ? `from PR #${intent.pullRequest.number}`
+    : intent.userSupplied
+      ? "from the author"
+      : "inferred";
+  return intent.reusedFromRun ? `${source}, reused from run ${intent.reusedFromRun.slice(0, 8)}` : source;
 }
 
 function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {
@@ -155,7 +159,7 @@ function renderSessions(input: ReportInput): string[] {
       .filter((session) => session.name.startsWith(`${reviewerId}:`))
       .map((session) => `- ${session.name}${cost(session.name)}`);
   return [
-    `- intent: ${input.intentError ? "failed" : "done"}${cost("intent")}`,
+    `- intent: ${input.intentError ? "failed" : input.intent?.reusedFromRun ? "reused" : "done"}${cost("intent")}`,
     ...input.reviewerResults.flatMap((result) => [
       ...steps(result.reviewerId),
       `- ${result.reviewerId}: ${result.status === "failed" ? "failed" : plural(result.findings.length, "finding")}${cost(result.reviewerId)}`,

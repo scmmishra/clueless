@@ -7,6 +7,7 @@ import {
   descriptionFromPullRequest,
   inferIntent,
   intentFromAuthor,
+  intentPrompts,
   type AuthorDescription,
 } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
@@ -31,6 +32,8 @@ export type ReviewOptions = {
   intent?: string;
   // Runs only these reviewers. Every reviewer runs when absent.
   only?: Reviewer[];
+  // Runs the intent step even when an earlier run has a brief for the same prompts.
+  freshIntent?: boolean;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -56,13 +59,21 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
     .option("--intent <text>", "what the change is meant to do (default: the branch's pull request title and body)")
     .option("--debug", "run every session on Haiku at the lowest effort, to test the pipeline cheaply")
     .option("--only <ids>", "run only these reviewers, comma-separated, to test them cheaply", parseReviewerIds)
+    .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
     .action(
       async (
         currentBranch: string,
         baseBranch: string | undefined,
-        flags: { debug?: boolean; intent?: string; only?: Reviewer[] },
+        flags: { debug?: boolean; intent?: string; only?: Reviewer[]; freshIntent?: boolean },
       ) => {
-        await onReview({ currentBranch, baseBranch, debug: flags.debug ?? false, intent: flags.intent, only: flags.only });
+        await onReview({
+          currentBranch,
+          baseBranch,
+          debug: flags.debug ?? false,
+          intent: flags.intent,
+          only: flags.only,
+          freshIntent: flags.freshIntent,
+        });
       },
     );
 
@@ -81,8 +92,27 @@ async function sessionProfile(
 }
 
 function intentDetail(intent: IntentBrief): string {
-  if (intent.pullRequest) return `from PR #${intent.pullRequest.number}`;
-  return intent.userSupplied ? "from your description" : "inferred";
+  const source = intent.pullRequest
+    ? `from PR #${intent.pullRequest.number}`
+    : intent.userSupplied
+      ? "from your description"
+      : "inferred";
+  return intent.reusedFromRun ? `${source} · reused from run ${intent.reusedFromRun.slice(0, 8)}` : source;
+}
+
+// Reuses the brief of an earlier run with the same intent prompts, so repeated runs on one commit share an intent.
+async function resolveIntent(
+  prepared: PreparedReview,
+  description: AuthorDescription | undefined,
+  options: ReviewOptions,
+  profile: SessionProfile,
+  history: History | undefined,
+): Promise<IntentBrief> {
+  if (!options.freshIntent) {
+    const reused = history?.findIntent({ ...intentPrompts(prepared, description), model: profile.model });
+    if (reused) return reused;
+  }
+  return inferIntent(prepared, { description, profile });
 }
 
 function reviewerDetail(result: ReviewerResult): string {
@@ -207,7 +237,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
       debug: options.debug,
       userIntent: options.intent,
     });
-    await reviewAndReport(prepared, options, profile, view, recording.run);
+    await reviewAndReport(prepared, options, profile, view, recording);
   } finally {
     await removeSnapshots(prepared);
   }
@@ -218,8 +248,9 @@ async function reviewAndReport(
   options: ReviewOptions,
   profile: SessionProfile,
   view: ProgressView,
-  run: RunLog | undefined,
+  recording: Recording,
 ): Promise<void> {
+  const { run } = recording;
   let intent: IntentBrief | undefined;
   let report: string | undefined;
   try {
@@ -227,7 +258,7 @@ async function reviewAndReport(
     const description = await authorDescription(prepared, options, view);
     view.start("intent", "Intent");
     try {
-      intent = await inferIntent(prepared, { description, profile });
+      intent = await resolveIntent(prepared, description, options, profile, recording.history);
       view.succeed("intent", intentDetail(intent));
     } catch (error) {
       intentError = error instanceof Error ? error.message : String(error);

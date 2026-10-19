@@ -8,9 +8,10 @@ import { BUILD_INFO } from "./build-info.ts";
 import { git, GitError } from "./git.ts";
 import type { CompileResult } from "./pipeline/compile.ts";
 import { collectFindings } from "./pipeline/compile.ts";
+import { INTENT_SESSION } from "./pipeline/intent.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult } from "./pipeline/reviewers.ts";
-import type { IntentBrief } from "./schema.ts";
+import { IntentBriefSchema, type IntentBrief } from "./schema.ts";
 
 // Every run is recorded here, so reviewers and prompts can be compared across runs and Clueless versions.
 export const HISTORY_PATH = join(homedir(), ".clueless", "history.sqlite");
@@ -98,6 +99,12 @@ export type RunEnd = {
   report?: string;
 };
 
+export type IntentKey = {
+  systemPrompt: string;
+  prompt: string;
+  model: string;
+};
+
 export type FindingsRecord = {
   reviewerResults: readonly ReviewerResult[];
   compile: CompileResult;
@@ -178,6 +185,28 @@ export class History {
         userIntent: start.userIntent ?? null,
       });
     return new RunLog(this.db, id);
+  }
+
+  // The brief from the latest run whose intent session succeeded with these prompts on this model.
+  findIntent(key: IntentKey): IntentBrief | undefined {
+    const row = this.db
+      .query<{ id: string; intent: string }, Record<string, string>>(
+        `SELECT runs.id, runs.intent FROM sessions JOIN runs ON runs.id = sessions.run_id
+         WHERE sessions.name = $name AND sessions.model = $model AND sessions.error IS NULL
+           AND sessions.system_prompt_hash = $systemPromptHash AND sessions.prompt_hash = $promptHash
+           AND runs.intent IS NOT NULL
+         ORDER BY runs.started_at DESC LIMIT 1`,
+      )
+      .get({
+        name: INTENT_SESSION,
+        model: key.model,
+        systemPromptHash: hashText(key.systemPrompt),
+        promptHash: hashText(key.prompt),
+      });
+    if (!row) return undefined;
+    const stored = JSON.parse(row.intent) as IntentBrief;
+    if (!IntentBriefSchema.safeParse(stored).success) return undefined;
+    return { ...stored, reusedFromRun: row.id };
   }
 
   close(): void {

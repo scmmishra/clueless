@@ -4,6 +4,8 @@ import { describeChange } from "./context.ts";
 import type { PreparedReview } from "./prepare.ts";
 import type { PullRequest } from "./pull-request.ts";
 
+export const INTENT_SESSION = "intent";
+
 const INTENT_LIMITS: SessionLimits = { maxTurns: 30, maxBudgetUsd: 3, timeoutMs: 10 * 60_000 };
 
 const SYSTEM_PROMPT = `You state what a code change is meant to achieve. You do not review it.
@@ -61,11 +63,15 @@ function intentRequest(prepared: PreparedReview, description?: AuthorDescription
   ].join("\n");
 }
 
+// The intent session's prompts. The same prompts on the same model give a brief that can be reused.
+export function intentPrompts(prepared: PreparedReview, description?: AuthorDescription) {
+  return { systemPrompt: SYSTEM_PROMPT, prompt: intentRequest(prepared, description) };
+}
+
 export async function inferIntent(prepared: PreparedReview, options: IntentOptions = {}): Promise<IntentBrief> {
   const { output } = await runSession({
-    name: "intent",
-    systemPrompt: SYSTEM_PROMPT,
-    prompt: intentRequest(prepared, options.description),
+    name: INTENT_SESSION,
+    ...intentPrompts(prepared, options.description),
     schema: IntentBriefSchema,
     effort: "medium",
     limits: INTENT_LIMITS,

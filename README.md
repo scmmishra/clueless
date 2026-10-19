@@ -35,6 +35,7 @@ clueless review my-branch > review.md
 - `--intent "<text>"` replaces the pull request description.
 - `--debug` runs a cheap Haiku pass to test the setup.
 - `--only contracts,reuse` runs only those specialists. Use it to test a specialist without paying for a full review.
+- A run reuses the intent brief of an earlier run on the same commit and PR description. `--fresh-intent` infers it again.
 - A full review costs a few dollars and takes a few minutes.
 
 Every run is recorded in `~/.clueless/history.sqlite`.
