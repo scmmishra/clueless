@@ -123,10 +123,12 @@ async function resolveIntent(
   description: AuthorDescription | undefined,
   options: ReviewOptions,
   profile: SessionProfile,
-  history: History | undefined,
+  recording: Recording,
+  view: ProgressView,
 ): Promise<IntentBrief> {
   if (!options.freshIntent) {
-    const reused = history?.findIntent({ ...intentPrompts(prepared, description), model: profile.model });
+    const key = { ...intentPrompts(prepared, description), model: profile.model };
+    const reused = recordSafely(recording, view, () => recording.history?.findIntent(key));
     if (reused) return reused;
   }
   return inferIntent(prepared, { description, profile });
@@ -193,13 +195,29 @@ async function authorDescription(
 }
 
 // The run being recorded, so the signal handler can mark it interrupted.
-type Recording = { history?: History; run?: RunLog };
+export type Recording = { history?: History; run?: RunLog; failed?: boolean };
 
 function openHistory(view: ProgressView): History | undefined {
   try {
     return History.open();
   } catch (error) {
     view.note(`Not recording this run: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
+// History is a record, so a failed history call never fails the review. The first failure in a run is noted.
+function historyFailed(recording: Recording, view: ProgressView, error: unknown): void {
+  if (recording.failed) return;
+  recording.failed = true;
+  view.note(`Could not record this run: ${error instanceof Error ? error.message : String(error)}`);
+}
+
+export function recordSafely<T>(recording: Recording, view: ProgressView, call: () => T): T | undefined {
+  try {
+    return call();
+  } catch (error) {
+    historyFailed(recording, view, error);
     return undefined;
   }
 }
@@ -212,7 +230,7 @@ export async function runReview(options: ReviewOptions): Promise<void> {
   const onSignal = () => {
     view.stop();
     removeActiveSnapshotsSync();
-    recording.run?.finish({ status: "interrupted", costUsd: view.costUsd });
+    recordSafely(recording, view, () => recording.run?.finish({ status: "interrupted", costUsd: view.costUsd }));
     process.exit(INTERRUPTED_EXIT_CODE);
   };
   for (const signal of EXIT_SIGNALS) process.once(signal, onSignal);
@@ -231,7 +249,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
   recording.history = openHistory(view);
   const profile = await sessionProfile(options.debug, view, (stats) => {
     view.recordSession(stats);
-    recording.run?.recordSession(stats);
+    recordSafely(recording, view, () => recording.run?.recordSession(stats));
   });
 
   const prepared = await view.task(
@@ -248,12 +266,16 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
       process.stdout.write(`No reviewable committed changes between ${currentBranch} and ${baseBranch}.\n`);
       return;
     }
-    recording.run = await recording.history?.startRun({
-      prepared,
-      model: profile.model,
-      debug: options.debug,
-      userIntent: options.intent,
-    });
+    try {
+      recording.run = await recording.history?.startRun({
+        prepared,
+        model: profile.model,
+        debug: options.debug,
+        userIntent: options.intent,
+      });
+    } catch (error) {
+      historyFailed(recording, view, error);
+    }
     await reviewAndReport(prepared, options, profile, view, recording);
   } finally {
     await removeSnapshots(prepared);
@@ -275,7 +297,7 @@ async function reviewAndReport(
     const description = await authorDescription(prepared, options, view);
     view.start("intent", "Intent");
     try {
-      intent = await resolveIntent(prepared, description, options, profile, recording.history);
+      intent = await resolveIntent(prepared, description, options, profile, recording, view);
       view.succeed("intent", intentDetail(intent));
     } catch (error) {
       intentError = error instanceof Error ? error.message : String(error);
@@ -285,7 +307,7 @@ async function reviewAndReport(
 
     const reviewerResults = await reviewWithBoard(prepared, options.only ?? REVIEWERS, intent, profile, view);
     const compile = await compileWithProgress(reviewerResults, profile, view);
-    run?.recordFindings({ reviewerResults, compile });
+    recordSafely(recording, view, () => run?.recordFindings({ reviewerResults, compile }));
 
     const failed = reviewerResults.filter((result) => result.status === "failed").length;
     view.finish(
@@ -315,10 +337,12 @@ async function reviewAndReport(
     if (failed === reviewerResults.length) {
       throw new Error("Every reviewer failed. See Limitations in the report.");
     }
-    run?.finish({ status: "completed", intent, costUsd: view.costUsd, report });
+    recordSafely(recording, view, () => run?.finish({ status: "completed", intent, costUsd: view.costUsd, report }));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    run?.finish({ status: "failed", error: message, intent, costUsd: view.costUsd, report });
+    recordSafely(recording, view, () =>
+      run?.finish({ status: "failed", error: message, intent, costUsd: view.costUsd, report }),
+    );
     throw error;
   }
 }

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { createProgram, type ReviewOptions } from "../src/cli.ts";
+import { createProgram, recordSafely, type Recording, type ReviewOptions } from "../src/cli.ts";
+import type { ProgressView } from "../src/progress.ts";
 
 async function parseReview(args: string[]): Promise<ReviewOptions | undefined> {
   let received: ReviewOptions | undefined;
@@ -52,5 +53,20 @@ describe("clueless review arguments", () => {
       baseBranch: "develop",
       debug: false,
     });
+  });
+});
+
+describe("recordSafely", () => {
+  test("notes the first failed history call and carries on", () => {
+    const notes: string[] = [];
+    const view = { note: (text: string) => notes.push(text) } as unknown as ProgressView;
+    const recording: Recording = {};
+    const locked = () => {
+      throw new Error("database is locked");
+    };
+    expect(recordSafely(recording, view, locked)).toBeUndefined();
+    expect(recordSafely(recording, view, locked)).toBeUndefined();
+    expect(recordSafely(recording, view, () => "recorded")).toBe("recorded");
+    expect(notes).toEqual(["Could not record this run: database is locked"]);
   });
 });

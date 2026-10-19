@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { History } from "../src/history.ts";
+import { BUSY_TIMEOUT_MS, History } from "../src/history.ts";
 import type { PreparedReview } from "../src/pipeline/prepare.ts";
 import type { Finding } from "../src/schema.ts";
 
@@ -60,6 +60,13 @@ afterEach(async () => {
 });
 
 describe("History", () => {
+  test("waits for another process's write lock instead of failing at once", () => {
+    const history = History.open(path);
+    const { db } = history as unknown as { db: Database };
+    expect(db.query("PRAGMA busy_timeout").get()).toEqual({ timeout: BUSY_TIMEOUT_MS });
+    history.close();
+  });
+
   test("records a run with its sessions, findings and groups", async () => {
     const history = History.open(path);
     const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: true });

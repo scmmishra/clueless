@@ -18,6 +18,8 @@ export const HISTORY_PATH = join(homedir(), ".clueless", "history.sqlite");
 
 const CLUELESS_ROOT = fileURLToPath(new URL("..", import.meta.url));
 const SCHEMA_VERSION = 1;
+// Other Clueless processes may write at the same time. A write waits this long for their lock.
+export const BUSY_TIMEOUT_MS = 5000;
 
 // Prompts repeat across runs, so sessions reference them by hash and each text is stored once.
 const SCHEMA = `
@@ -139,6 +141,7 @@ export class History {
   static open(path: string = HISTORY_PATH): History {
     if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true });
     const db = new Database(path, { create: true, strict: true });
+    db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     db.run("PRAGMA journal_mode = WAL");
     db.run("PRAGMA foreign_keys = ON");
     const { user_version: version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
