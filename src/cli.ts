@@ -160,7 +160,7 @@ export function createProgram(onReview: ReviewHandler = runReview, onLabel: (opt
   program
     .command("label")
     .description("Record your verdict on a finding, so runs can be compared later. With only a run, list its findings.")
-    .argument("<run>", "the start of a run id, such as 6b8cff33")
+    .argument("<run>", "the run name, such as brave-otter-k7m, or the start of a run id")
     .argument("[finding]", "the finding's number in the report", parseFindingNumber)
     .argument("[verdict]", `one of ${VERDICTS.join(", ")}`, parseVerdict)
     .option("--note <text>", "why, in a sentence")
@@ -196,7 +196,7 @@ export function runLabel(options: LabelOptions): void {
     if (options.finding !== undefined && options.verdict) {
       history.label(run.id, options.finding, options.verdict, options.note);
     }
-    process.stdout.write(`Run ${run.id.slice(0, 8)} on ${run.branch}, ${run.startedAt.slice(0, 16).replace("T", " ")}\n`);
+    process.stdout.write(`Run ${run.name} on ${run.branch}, ${run.startedAt.slice(0, 16).replace("T", " ")}\n`);
     for (const group of history.labelledGroups(run.id)) {
       const label = group.verdict ? `${group.verdict}${group.note ? `: ${group.note}` : ""}` : "unlabelled";
       process.stdout.write(`${String(group.number).padStart(3)}. [${group.priority}] ${group.summary}\n     ${label}\n`);
@@ -229,7 +229,7 @@ function intentDetail(intent: IntentBrief): string {
     : intent.userSupplied
       ? "from your description"
       : "inferred";
-  return intent.reusedFromRun ? `${source} · reused from run ${intent.reusedFromRun.slice(0, 8)}` : source;
+  return intent.reusedFromRun ? `${source} · reused from run ${intent.reusedFromRun}` : source;
 }
 
 // Reuses the brief of an earlier run with the same intent prompts, so repeated runs on one commit share an intent.
@@ -454,6 +454,7 @@ async function reviewAndReport(
         ...(failed > 0 ? [`${plural(failed, "reviewer")} failed`] : []),
         formatTokens(view.tokens),
         formatCost(view.costUsd),
+        ...(run ? [`run ${run.name}`] : []),
       ].join(" · "),
     );
     view.stop();
@@ -466,6 +467,7 @@ async function reviewAndReport(
       synthesis,
       sessions: view.sessions,
       debug: options.debug,
+      runName: run?.name,
       reviewerSetup: formatModelEffort(reviewers.model, reviewers.effort),
       only: options.only?.map((reviewer) => reviewer.id),
     });

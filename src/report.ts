@@ -17,6 +17,8 @@ export type ReportInput = {
   synthesis?: SynthesisResult;
   sessions: readonly SessionCost[];
   debug?: boolean;
+  // The run's name, so a saved report says which run to label.
+  runName?: string;
   // The model and effort the reviewers ran with.
   reviewerSetup?: string;
   // Set when the run was limited to these reviewers.
@@ -45,7 +47,7 @@ export function renderReport(input: ReportInput): string {
     "# Clueless review",
     "",
     `Reviewed ${refs.currentBranch} (${short(refs.currentCommit)}) against ${refs.baseBranch} (merge base ${short(refs.mergeBase)}).`,
-    `${plural(prepared.changedFiles.length, "changed file")}, ${plural(prepared.commits.length, "commit")}.`,
+    `${plural(prepared.changedFiles.length, "changed file")}, ${plural(prepared.commits.length, "commit")}.${input.runName ? ` Run ${input.runName}.` : ""}`,
     ...(input.debug ? ["", DEBUG_NOTICE] : []),
     ...(groups.length > 0 ? ["", READING_GUIDE] : []),
     "",
@@ -99,7 +101,7 @@ function intentSource(intent: IntentBrief): string {
     : intent.userSupplied
       ? "from the author"
       : "inferred";
-  return intent.reusedFromRun ? `${source}, reused from run ${intent.reusedFromRun.slice(0, 8)}` : source;
+  return intent.reusedFromRun ? `${source}, reused from run ${intent.reusedFromRun}` : source;
 }
 
 function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {

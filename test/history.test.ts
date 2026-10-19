@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BUSY_TIMEOUT_MS, History } from "../src/history.ts";
+import { RUN_NAME_PATTERN } from "../src/run-name.ts";
 import type { PreparedReview } from "../src/pipeline/prepare.ts";
 import type { Finding } from "../src/schema.ts";
 
@@ -124,14 +125,18 @@ describe("History", () => {
     const old = new Database(path);
     old.run("ALTER TABLE runs DROP COLUMN synthesis");
     old.run("DROP TABLE labels");
+    old.run("DROP INDEX index_runs_on_name");
+    old.run("ALTER TABLE runs DROP COLUMN name");
     old.run("PRAGMA user_version = 1");
     old.close();
 
     const upgraded = History.open(path);
     const { db } = upgraded as unknown as { db: Database };
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 3 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 4 });
     expect(db.query("SELECT COUNT(*) AS count FROM labels").get()).toEqual({ count: 0 });
     expect(db.query("SELECT id, synthesis FROM runs").all()).toEqual([{ id: run.id, synthesis: null }]);
+    const { name } = db.query("SELECT name FROM runs").get() as { name: string };
+    expect(name).toMatch(RUN_NAME_PATTERN);
     upgraded.close();
   });
 
@@ -182,13 +187,13 @@ describe("History.findIntent", () => {
     const run = await history.startRun({ prepared, model: key.model, debug: false });
     run.recordSession({ ...session("intent", key.systemPrompt), prompt: key.prompt, error });
     run.finish({ status: "completed", intent: brief, costUsd: 0.01 });
-    return run.id;
+    return run.name;
   }
 
   test("returns the brief of a run whose intent session used the same prompts and model", async () => {
     const history = History.open(path);
-    const runId = await recordIntentRun(history);
-    expect(history.findIntent(key)).toEqual({ ...brief, reusedFromRun: runId });
+    const runName = await recordIntentRun(history);
+    expect(history.findIntent(key)).toEqual({ ...brief, reusedFromRun: runName });
     history.close();
   });
 
@@ -233,6 +238,9 @@ describe("labels", () => {
     const history = History.open(path);
     const runId = await runWithGroups(history);
     expect(history.resolveRun(runId.slice(0, 8)).id).toBe(runId);
+    const { name } = history.resolveRun(runId);
+    expect(name).toMatch(RUN_NAME_PATTERN);
+    expect(history.resolveRun(name).id).toBe(runId);
     history.label(runId, 2, "invalid", "The flag is internal already.");
     history.label(runId, 2, "overstated");
     expect(history.labelledGroups(runId)).toEqual([
@@ -246,7 +254,7 @@ describe("labels", () => {
     const history = History.open(path);
     const runId = await runWithGroups(history);
     expect(() => history.label(runId, 3, "real")).toThrow("Choose a number from 1 to 2");
-    expect(() => history.resolveRun("zzzz")).toThrow("No run id starts with zzzz");
+    expect(() => history.resolveRun("zzzz")).toThrow("No run is named zzzz");
     history.close();
   });
 });

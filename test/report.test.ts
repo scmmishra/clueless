@@ -40,9 +40,10 @@ const group: CompiledGroup = {
   contradictions: [],
 };
 
-function report(groups: CompiledGroup[]): string {
+function report(groups: CompiledGroup[], runName?: string): string {
   const input: ReportInput = {
     prepared,
+    runName,
     reviewerResults: [{ reviewerId: "design", status: "completed", findings: groups.length > 0 ? [finding] : [] }],
     compile: { compiled: { groups } },
     sessions: [],
@@ -53,6 +54,11 @@ function report(groups: CompiledGroup[]): string {
 describe("report", () => {
   test("explains how to read the review when it has findings", () => {
     expect(report([group])).toContain(READING_GUIDE);
+  });
+
+  test("names the run in the header, so a saved report says which run to label", () => {
+    expect(report([group], "brave-otter-k7m")).toContain("0 commits. Run brave-otter-k7m.");
+    expect(report([group])).not.toContain("Run ");
   });
 
   test("leaves the guide out when there is nothing to act on", () => {

@@ -48,8 +48,8 @@ Every run is recorded in `~/.clueless/history.sqlite`.
 Record your verdict on a finding after you check it against the code. Labels let runs be compared later:
 
 ```sh
-clueless label 6b8cff33                      # list the run's findings and labels
-clueless label 6b8cff33 3 invalid --note "The flag is internal already"
+clueless label brave-otter-k7m              # list the run's findings and labels
+clueless label brave-otter-k7m 3 invalid --note "The flag is internal already"
 ```
 
 Verdicts are `real`, `invalid` and `overstated`. The number is the finding's number in the report.

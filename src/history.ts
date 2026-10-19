@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SessionStats } from "./agent.ts";
 import { BUILD_INFO } from "./build-info.ts";
+import { generateRunName } from "./run-name.ts";
 import { git, GitError } from "./git.ts";
 import type { CompileResult } from "./pipeline/compile.ts";
 import { collectFindings } from "./pipeline/compile.ts";
@@ -18,19 +19,38 @@ import { IntentBriefSchema, type IntentBrief } from "./schema.ts";
 export const HISTORY_PATH = join(homedir(), ".clueless", "history.sqlite");
 
 const CLUELESS_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 4;
 // Upgrades an older database. Key n moves a database from version n - 1 to version n.
-const MIGRATIONS: Record<number, string> = {
-  2: "ALTER TABLE runs ADD COLUMN synthesis TEXT",
-  3: `CREATE TABLE labels (
+const MIGRATIONS: Record<number, (db: Database) => void> = {
+  2: (db) => db.run("ALTER TABLE runs ADD COLUMN synthesis TEXT"),
+  3: (db) =>
+    db.run(`CREATE TABLE labels (
   run_id TEXT NOT NULL REFERENCES runs(id),
   group_number INTEGER NOT NULL,
   verdict TEXT NOT NULL,
   note TEXT,
   labelled_at TEXT NOT NULL,
   PRIMARY KEY (run_id, group_number)
-)`,
+)`),
+  // Existing runs get names in the order they started.
+  4: (db) => {
+    db.run("ALTER TABLE runs ADD COLUMN name TEXT");
+    const ids = db.query<{ id: string }, []>("SELECT id FROM runs ORDER BY started_at").all();
+    const update = db.query("UPDATE runs SET name = $name WHERE id = $id");
+    const used = new Set<string>();
+    for (const { id } of ids) {
+      let name = generateRunName();
+      while (used.has(name)) name = generateRunName();
+      used.add(name);
+      update.run({ name, id });
+    }
+    db.run(RUN_NAME_INDEX);
+  },
 };
+
+const RUN_NAME_INDEX = "CREATE UNIQUE INDEX index_runs_on_name ON runs (name)";
+// A new run draws another name when its first one is taken.
+const NAME_ATTEMPTS = 5;
 // Other Clueless processes may write at the same time. A write waits this long for their lock.
 export const BUSY_TIMEOUT_MS = 5000;
 
@@ -58,7 +78,8 @@ CREATE TABLE runs (
   intent TEXT,
   cost_usd REAL,
   report TEXT,
-  synthesis TEXT
+  synthesis TEXT,
+  name TEXT
 );
 CREATE TABLE prompts (
   hash TEXT PRIMARY KEY,
@@ -108,6 +129,8 @@ CREATE TABLE labels (
 `;
 
 export type RunStatus = "completed" | "failed" | "interrupted";
+
+export type ResolvedRun = { id: string; name: string; branch: string; startedAt: string };
 
 export const VERDICTS = ["real", "invalid", "overstated"] as const;
 export type Verdict = (typeof VERDICTS)[number];
@@ -189,11 +212,14 @@ export class History {
     // Immediate, and the version is read again inside, so two runs that open the database at once migrate it only once.
     db.transaction(() => {
       const version = readVersion();
-      if (version === 0) db.run(SCHEMA);
+      if (version === 0) {
+        db.run(SCHEMA);
+        db.run(RUN_NAME_INDEX);
+      }
       for (let next = version + 1; version > 0 && next <= SCHEMA_VERSION; next++) {
         const migration = MIGRATIONS[next];
         if (!migration) throw new Error(`No migration to schema version ${next}.`);
-        db.run(migration);
+        migration(db);
       }
       if (version !== SCHEMA_VERSION) db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     }).immediate();
@@ -204,15 +230,17 @@ export class History {
     const { refs } = start.prepared;
     const version = await cluelessVersion();
     const id = crypto.randomUUID();
+    const name = this.unusedName();
     this.db
       .query(
-        `INSERT INTO runs (id, started_at, status, clueless_commit, clueless_dirty, repo_path, current_branch,
+        `INSERT INTO runs (id, name, started_at, status, clueless_commit, clueless_dirty, repo_path, current_branch,
            current_commit, base_branch, base_commit, merge_base, changed_files, commits, model, debug, user_intent)
-         VALUES ($id, $startedAt, 'running', $cluelessCommit, $cluelessDirty, $repoPath, $currentBranch,
+         VALUES ($id, $name, $startedAt, 'running', $cluelessCommit, $cluelessDirty, $repoPath, $currentBranch,
            $currentCommit, $baseBranch, $baseCommit, $mergeBase, $changedFiles, $commits, $model, $debug, $userIntent)`,
       )
       .run({
         id,
+        name,
         startedAt: new Date().toISOString(),
         cluelessCommit: version.commit,
         cluelessDirty: version.dirty,
@@ -228,20 +256,30 @@ export class History {
         debug: start.debug,
         userIntent: start.userIntent ?? null,
       });
-    return new RunLog(this.db, id);
+    return new RunLog(this.db, id, name);
+  }
+
+  private unusedName(): string {
+    const taken = this.db.query<{ found: number }, { name: string }>("SELECT 1 AS found FROM runs WHERE name = $name");
+    for (let attempt = 0; attempt < NAME_ATTEMPTS; attempt++) {
+      const name = generateRunName();
+      if (!taken.get({ name })) return name;
+    }
+    throw new Error("Could not find an unused run name.");
   }
 
   // The brief from the latest run whose intent session succeeded with these prompts on this model.
-  // The one run whose id starts with this prefix. Throws when none or several match.
-  resolveRun(prefix: string): { id: string; branch: string; startedAt: string } {
+  // The run with this name, or the one run whose UUID starts with this prefix. Throws when none or several match.
+  resolveRun(nameOrPrefix: string): ResolvedRun {
     const rows = this.db
-      .query<{ id: string; branch: string; startedAt: string }, { prefix: string }>(
-        "SELECT id, current_branch AS branch, started_at AS startedAt FROM runs WHERE id LIKE $prefix || '%' LIMIT 2",
+      .query<ResolvedRun, { key: string }>(
+        `SELECT id, name, current_branch AS branch, started_at AS startedAt FROM runs
+         WHERE name = $key OR id LIKE $key || '%' LIMIT 2`,
       )
-      .all({ prefix });
-    if (rows.length === 0) throw new Error(`No run id starts with ${prefix}.`);
-    if (rows.length > 1) throw new Error(`Several run ids start with ${prefix}. Give more of the id.`);
-    return rows[0] as { id: string; branch: string; startedAt: string };
+      .all({ key: nameOrPrefix });
+    if (rows.length === 0) throw new Error(`No run is named ${nameOrPrefix}, and no run id starts with it.`);
+    if (rows.length > 1) throw new Error(`Several run ids start with ${nameOrPrefix}. Give the run name instead.`);
+    return rows[0] as ResolvedRun;
   }
 
   // Groups are stored in report order, so the rowid order gives the number the report shows.
@@ -280,8 +318,8 @@ export class History {
 
   findIntent(key: IntentKey): IntentBrief | undefined {
     const row = this.db
-      .query<{ id: string; intent: string }, Record<string, string>>(
-        `SELECT runs.id, runs.intent FROM sessions JOIN runs ON runs.id = sessions.run_id
+      .query<{ id: string; name: string | null; intent: string }, Record<string, string>>(
+        `SELECT runs.id, runs.name, runs.intent FROM sessions JOIN runs ON runs.id = sessions.run_id
          WHERE sessions.name = $name AND sessions.model = $model AND sessions.error IS NULL
            AND sessions.system_prompt_hash = $systemPromptHash AND sessions.prompt_hash = $promptHash
            AND runs.intent IS NOT NULL
@@ -296,7 +334,7 @@ export class History {
     if (!row) return undefined;
     const stored = JSON.parse(row.intent) as IntentBrief;
     if (!IntentBriefSchema.safeParse(stored).success) return undefined;
-    return { ...stored, reusedFromRun: row.id };
+    return { ...stored, reusedFromRun: row.name ?? row.id };
   }
 
   close(): void {
@@ -309,6 +347,8 @@ export class RunLog {
   constructor(
     private readonly db: Database,
     readonly id: string,
+    // A readable name, such as brave-otter-k7m, for the report and for `clueless label`.
+    readonly name: string,
   ) {}
 
   recordSession(stats: SessionStats): void {
