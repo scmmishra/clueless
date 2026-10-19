@@ -127,12 +127,14 @@ describe("History", () => {
     old.run("DROP TABLE labels");
     old.run("DROP INDEX index_runs_on_name");
     old.run("ALTER TABLE runs DROP COLUMN name");
+    old.run("ALTER TABLE runs DROP COLUMN clueless_version");
+    old.run("ALTER TABLE runs DROP COLUMN only_reviewers");
     old.run("PRAGMA user_version = 1");
     old.close();
 
     const upgraded = History.open(path);
     const { db } = upgraded as unknown as { db: Database };
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 4 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 5 });
     expect(db.query("SELECT COUNT(*) AS count FROM labels").get()).toEqual({ count: 0 });
     expect(db.query("SELECT id, synthesis FROM runs").all()).toEqual([{ id: run.id, synthesis: null }]);
     const { name } = db.query("SELECT name FROM runs").get() as { name: string };
@@ -256,6 +258,67 @@ describe("labels", () => {
     const runId = await runWithGroups(history);
     expect(() => history.label(runId, 3, "real")).toThrow("Choose a number from 1 to 2");
     expect(() => history.resolveRun("zzzz")).toThrow("No run is named zzzz");
+    history.close();
+  });
+});
+
+describe("shared feedback state", () => {
+  function group(id: string, summary: string) {
+    return {
+      id,
+      level: "code" as const,
+      priority: "high" as const,
+      summary,
+      sourceFindingIds: ["97-1"],
+      decision: "A decision.",
+      evidence: ["Evidence."],
+      consequence: "A cost.",
+      tradeoff: "A tradeoff.",
+      remedies: ["A remedy."],
+      contradictions: [],
+    };
+  }
+
+  async function labelledRun(history: History) {
+    const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: false, only: ["generalists"] });
+    run.recordFindings({
+      reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
+      compile: { compiled: { groups: [group("G1", "First."), group("G2", "Second.")] } },
+    });
+    history.label(run.id, 2, "real", "Checked.");
+    return run.id;
+  }
+
+  test("lists runs with labels not yet shared, and builds their records", async () => {
+    const history = History.open(path);
+    const runId = await labelledRun(history);
+    expect(history.unsharedRuns()).toMatchObject([{ id: runId, newLabels: 1 }]);
+    const source = history.feedbackSource(runId);
+    expect(source.only).toEqual(["generalists"]);
+    expect(source.findings).toEqual([
+      {
+        number: 2,
+        priority: "high",
+        summary: "Second.",
+        raisedBy: ["97"],
+        locations: ["src/cache.ts:10-42"],
+        verdict: "real",
+        note: "Checked.",
+      },
+    ]);
+    history.close();
+  });
+
+  test("a shared label stays shared until its verdict or note changes", async () => {
+    const history = History.open(path);
+    const runId = await labelledRun(history);
+    history.markPosted(runId, [2], "https://github.com/scmmishra/clueless/issues/1#issuecomment-1");
+    expect(history.unsharedRuns()).toEqual([]);
+    history.label(runId, 2, "real", "Checked.");
+    expect(history.unsharedRuns()).toEqual([]);
+    history.label(runId, 2, "overstated", "Checked.");
+    expect(history.unsharedRuns()).toMatchObject([{ id: runId, newLabels: 1 }]);
+    expect(history.feedbackSource(runId).findings.map((entry) => entry.verdict)).toEqual(["overstated"]);
     history.close();
   });
 });

@@ -13,13 +13,14 @@ import { INTENT_SESSION } from "./pipeline/intent.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult } from "./pipeline/reviewers.ts";
 import type { SynthesisResult } from "./pipeline/synthesis.ts";
-import { IntentBriefSchema, type IntentBrief } from "./schema.ts";
+import packageJson from "../package.json" with { type: "json" };
+import { IntentBriefSchema, type CompiledGroup, type Finding, type IntentBrief } from "./schema.ts";
 
 // Every run is recorded here, so reviewers and prompts can be compared across runs and Clueless versions.
 export const HISTORY_PATH = join(homedir(), ".clueless", "history.sqlite");
 
 const CLUELESS_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SCHEMA_VERSION = 4;
+const SCHEMA_VERSION = 5;
 // Upgrades an older database. Key n moves a database from version n - 1 to version n.
 const MIGRATIONS: Record<number, (db: Database) => void> = {
   2: (db) => db.run("ALTER TABLE runs ADD COLUMN synthesis TEXT"),
@@ -45,6 +46,13 @@ const MIGRATIONS: Record<number, (db: Database) => void> = {
       update.run({ name, id });
     }
     db.run(RUN_NAME_INDEX);
+  },
+  // Feedback records the Clueless version and --only list of a run, and which labels were shared.
+  5: (db) => {
+    db.run("ALTER TABLE runs ADD COLUMN clueless_version TEXT");
+    db.run("ALTER TABLE runs ADD COLUMN only_reviewers TEXT");
+    db.run("ALTER TABLE labels ADD COLUMN posted_at TEXT");
+    db.run("ALTER TABLE labels ADD COLUMN posted_url TEXT");
   },
 };
 
@@ -79,7 +87,9 @@ CREATE TABLE runs (
   cost_usd REAL,
   report TEXT,
   synthesis TEXT,
-  name TEXT
+  name TEXT,
+  clueless_version TEXT,
+  only_reviewers TEXT
 );
 CREATE TABLE prompts (
   hash TEXT PRIMARY KEY,
@@ -124,6 +134,8 @@ CREATE TABLE labels (
   verdict TEXT NOT NULL,
   note TEXT,
   labelled_at TEXT NOT NULL,
+  posted_at TEXT,
+  posted_url TEXT,
   PRIMARY KEY (run_id, group_number)
 );
 `;
@@ -149,6 +161,38 @@ export type RunStart = {
   model: string;
   debug: boolean;
   userIntent?: string;
+  // The reviewer ids of an --only run.
+  only?: readonly string[];
+};
+
+// A run with labels that have not been shared with `clueless feedback`.
+export type UnsharedRun = { id: string; name: string; branch: string; startedAt: string; newLabels: number };
+
+// The stored facts about a run that a feedback record needs, with its unshared labelled findings.
+export type FeedbackSource = {
+  id: string;
+  name: string;
+  repoPath: string;
+  branch: string;
+  commit: string;
+  mergeBase: string;
+  cluelessVersion: string;
+  only: string[];
+  model?: string;
+  effort?: string;
+  intent?: IntentBrief;
+  report?: string;
+  findings: FeedbackFinding[];
+};
+
+export type FeedbackFinding = {
+  number: number;
+  priority: string;
+  summary: string;
+  raisedBy: string[];
+  locations: string[];
+  verdict: Verdict;
+  note?: string;
 };
 
 export type RunEnd = {
@@ -233,10 +277,12 @@ export class History {
     const name = this.unusedName();
     this.db
       .query(
-        `INSERT INTO runs (id, name, started_at, status, clueless_commit, clueless_dirty, repo_path, current_branch,
-           current_commit, base_branch, base_commit, merge_base, changed_files, commits, model, debug, user_intent)
-         VALUES ($id, $name, $startedAt, 'running', $cluelessCommit, $cluelessDirty, $repoPath, $currentBranch,
-           $currentCommit, $baseBranch, $baseCommit, $mergeBase, $changedFiles, $commits, $model, $debug, $userIntent)`,
+        `INSERT INTO runs (id, name, started_at, status, clueless_commit, clueless_dirty, clueless_version, only_reviewers,
+           repo_path, current_branch, current_commit, base_branch, base_commit, merge_base, changed_files, commits, model,
+           debug, user_intent)
+         VALUES ($id, $name, $startedAt, 'running', $cluelessCommit, $cluelessDirty, $cluelessVersion, $onlyReviewers,
+           $repoPath, $currentBranch, $currentCommit, $baseBranch, $baseCommit, $mergeBase, $changedFiles, $commits, $model,
+           $debug, $userIntent)`,
       )
       .run({
         id,
@@ -244,6 +290,8 @@ export class History {
         startedAt: new Date().toISOString(),
         cluelessCommit: version.commit,
         cluelessDirty: version.dirty,
+        cluelessVersion: packageJson.version,
+        onlyReviewers: json(start.only),
         repoPath: start.prepared.repoPath,
         currentBranch: refs.currentBranch,
         currentCommit: refs.currentCommit,
@@ -311,9 +359,97 @@ export class History {
         `INSERT INTO labels (run_id, group_number, verdict, note, labelled_at)
          VALUES ($runId, $groupNumber, $verdict, $note, $labelledAt)
          ON CONFLICT (run_id, group_number) DO UPDATE SET verdict = excluded.verdict, note = excluded.note,
-           labelled_at = excluded.labelled_at`,
+           labelled_at = excluded.labelled_at,
+           -- A changed verdict or note has not been shared yet.
+           posted_at = CASE WHEN labels.verdict = excluded.verdict AND labels.note IS excluded.note
+             THEN labels.posted_at ELSE NULL END,
+           posted_url = CASE WHEN labels.verdict = excluded.verdict AND labels.note IS excluded.note
+             THEN labels.posted_url ELSE NULL END`,
       )
       .run({ runId, groupNumber, verdict, note: note ?? null, labelledAt: new Date().toISOString() });
+  }
+
+  // Newest first.
+  unsharedRuns(): UnsharedRun[] {
+    return this.db
+      .query<UnsharedRun, []>(
+        `SELECT runs.id, runs.name, runs.current_branch AS branch, runs.started_at AS startedAt,
+           COUNT(*) AS newLabels
+         FROM labels JOIN runs ON runs.id = labels.run_id
+         WHERE labels.posted_at IS NULL
+         GROUP BY runs.id ORDER BY runs.started_at DESC`,
+      )
+      .all();
+  }
+
+  // Only the labels not shared yet go into the findings.
+  feedbackSource(runId: string): FeedbackSource {
+    const run = this.db
+      .query<Record<string, string | number | null>, { runId: string }>("SELECT * FROM runs WHERE id = $runId")
+      .get({ runId });
+    if (!run) throw new Error(`No run ${runId}.`);
+    const reviewer = this.db
+      .query<{ model: string; effort: string | null }, { runId: string }>(
+        `SELECT model, effort FROM sessions WHERE run_id = $runId
+           AND name NOT IN ('intent', 'compile', 'synthesis') AND name NOT LIKE '%:%' LIMIT 1`,
+      )
+      .get({ runId });
+    const findings = new Map(
+      this.db
+        .query<{ id: string; data: string }, { runId: string }>("SELECT id, data FROM findings WHERE run_id = $runId")
+        .all({ runId })
+        .map((row) => [row.id, JSON.parse(row.data) as Finding]),
+    );
+    const groups = this.db
+      .query<{ data: string }, { runId: string }>("SELECT data FROM finding_groups WHERE run_id = $runId ORDER BY rowid")
+      .all({ runId })
+      .map((row) => JSON.parse(row.data) as CompiledGroup);
+    const labels = this.db
+      .query<{ number: number; verdict: Verdict; note: string | null }, { runId: string }>(
+        `SELECT group_number AS number, verdict, note FROM labels
+         WHERE run_id = $runId AND posted_at IS NULL ORDER BY group_number`,
+      )
+      .all({ runId });
+    const commit = String(run.clueless_commit ?? "unknown").slice(0, 7);
+    return {
+      id: runId,
+      name: String(run.name),
+      repoPath: String(run.repo_path),
+      branch: String(run.current_branch),
+      commit: String(run.current_commit),
+      mergeBase: String(run.merge_base),
+      cluelessVersion: run.clueless_version ? String(run.clueless_version) : `${commit}${run.clueless_dirty ? "-dirty" : ""}`,
+      only: run.only_reviewers ? (JSON.parse(String(run.only_reviewers)) as string[]) : [],
+      ...(reviewer ? { model: reviewer.model, ...(reviewer.effort ? { effort: reviewer.effort } : {}) } : {}),
+      ...(run.intent ? { intent: JSON.parse(String(run.intent)) as IntentBrief } : {}),
+      ...(run.report ? { report: String(run.report) } : {}),
+      findings: labels.flatMap((label) => {
+        const group = groups[label.number - 1];
+        if (!group) return [];
+        const sources = group.sourceFindingIds.flatMap((id) => findings.get(id) ?? []);
+        return [
+          {
+            number: label.number,
+            priority: group.priority,
+            summary: group.summary,
+            raisedBy: [...new Set(sources.map((finding) => finding.reviewerId))],
+            locations: [...new Set(sources.map((finding) => `${finding.file}:${finding.lines.start}-${finding.lines.end}`))],
+            verdict: label.verdict,
+            ...(label.note ? { note: label.note } : {}),
+          },
+        ];
+      }),
+    };
+  }
+
+  markPosted(runId: string, groupNumbers: readonly number[], url: string): void {
+    const update = this.db.query(
+      "UPDATE labels SET posted_at = $postedAt, posted_url = $url WHERE run_id = $runId AND group_number = $number",
+    );
+    const postedAt = new Date().toISOString();
+    this.db.transaction(() => {
+      for (const number of groupNumbers) update.run({ postedAt, url, runId, number });
+    })();
   }
 
   findIntent(key: IntentKey): IntentBrief | undefined {

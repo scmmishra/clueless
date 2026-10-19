@@ -60,6 +60,16 @@ clueless label brave-otter-k7m 3 invalid --note "The flag is internal already"
 
 Verdicts are `real`, `invalid`, `overstated` and `intentional`. Use `intentional` when the finding is correct, but the author made that choice knowingly and for a reason. The number is the finding's number in the report.
 
+Share your labels so they can improve Clueless:
+
+```sh
+clueless feedback                            # pick from the runs with labels not yet shared
+clueless feedback brave-otter-k7m            # share one run, with its full report
+clueless feedback all --dry-run              # see what would be posted
+```
+
+Feedback goes to a comment on your open feedback issue in this repository, or a new issue when you have none open. Close the issue once its feedback is read, and the next post starts a new one. Labels already shared are not posted again unless you change them.
+
 ## Development
 
 `bun run build` compiles `dist/clueless-darwin-arm64`. Bump the version in `package.json` and push to `main` to publish a release.

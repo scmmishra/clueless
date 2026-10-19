@@ -119,7 +119,7 @@ clueless label <run> <number> <verdict> --note "<why>"
 - Add a short note when the reason is not obvious. Say what you found in the code.
 - When a finding is `invalid` or `intentional` because it goes against a repo convention, such as a rule in `AGENTS.md`, `CLAUDE.md` or the team's practice, start the note with `convention:` and name the rule. Clueless does not read those files yet, and these notes show whether it should.
 
-**You do not need permission to label.** Label a finding once you have checked it against the code. Do it as you go, and do not wait to be asked. The data never leaves the devise unless the user does it themselves.
+**You do not need permission to label.** Label a finding once you have checked it against the code. Do it as you go, and do not wait to be asked. The data stays on this machine until the user agrees to share it.
 
 - Label again when you learn something new. The latest label replaces the earlier one. Examples: the user tells you the finding is wrong, the user fixes it and you see the fix, or you read more of the code and change your mind.
 - Label only what you have checked. Leave a finding unlabelled when you could not decide.
@@ -127,3 +127,11 @@ clueless label <run> <number> <verdict> --note "<why>"
 - Use `intentional` when the author made the choice knowingly and the reason holds. Examples are a trade-off documented in a comment, or work deliberately deferred. If the user simply decides not to fix a finding, it is still `real`.
 
 When the user gives a verdict or a reason, record it as the note.
+
+## Sharing feedback
+
+`clueless feedback` posts labelled runs to the Clueless repository on GitHub, where they help improve Clueless.
+
+- When a round of review and fixes is done, and the run has labels not yet shared, mention once that the user can share them. Keep it to one line, at the end of your message. If the user declines or ignores it, do not mention it again in this session.
+- Post only when the user agrees. Then run `clueless feedback <run> -y`, or `clueless feedback all -y` for every unshared run.
+- If the user wants to see what will be posted first, run it with `--dry-run`. It includes finding summaries and file paths from the reviewed repo, and the full report when one run is shared.

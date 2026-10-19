@@ -12,6 +12,8 @@ import {
   type SessionProfile,
   type SessionStats,
 } from "./agent.ts";
+import { confirm, isCancel, multiselect } from "@clack/prompts";
+import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
 import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
@@ -100,7 +102,11 @@ function parseEffort(value: string): EffortLevel {
   return effort;
 }
 
-export function createProgram(onReview: ReviewHandler = runReview, onLabel: (options: LabelOptions) => void = runLabel): Command {
+export function createProgram(
+  onReview: ReviewHandler = runReview,
+  onLabel: (options: LabelOptions) => void = runLabel,
+  onFeedback: (options: FeedbackOptions) => Promise<void> = runFeedback,
+): Command {
   const program = new Command()
     .name("clueless")
     .description("Question whether a branch takes the right approach.");
@@ -168,7 +174,82 @@ export function createProgram(onReview: ReviewHandler = runReview, onLabel: (opt
       onLabel({ run, finding, verdict, note: flags.note }),
     );
 
+  program
+    .command("feedback")
+    .description(`Share labelled runs on ${FEEDBACK_REPO}, to improve Clueless. With no runs, pick from the unshared ones.`)
+    .argument("[runs...]", "run names, or all for every run with labels not yet shared")
+    .option("--dry-run", "print what would be posted, and post nothing")
+    .option("-y, --yes", "post without asking, for agents after the user agreed")
+    .action((runs: string[], flags: { dryRun?: boolean; yes?: boolean }) =>
+      onFeedback({ runs, dryRun: flags.dryRun ?? false, yes: flags.yes ?? false }),
+    );
+
   return program;
+}
+
+export type FeedbackOptions = { runs: string[]; dryRun: boolean; yes: boolean };
+
+// Picks the runs to share. A named run is shared even if it has nothing new, and is then skipped with the others.
+async function chooseFeedbackRuns(history: History, names: readonly string[]): Promise<string[]> {
+  const unshared = history.unsharedRuns();
+  if (names.length === 1 && names[0] === "all") return unshared.map((run) => run.id);
+  if (names.length > 0) return [...new Set(names.map((name) => history.resolveRun(name).id))];
+  if (unshared.length === 0) return [];
+  if (!process.stdin.isTTY) throw new Error("Name the runs to share, or use all. The picker needs a terminal.");
+  const picked = await multiselect({
+    message: "Which runs should be shared?",
+    options: unshared.map((run) => ({
+      value: run.id,
+      label: run.name,
+      hint: `${run.branch} · ${plural(run.newLabels, "new label")}`,
+    })),
+    initialValues: unshared.map((run) => run.id),
+    required: false,
+  });
+  return isCancel(picked) ? [] : picked;
+}
+
+export async function runFeedback(options: FeedbackOptions): Promise<void> {
+  const history = History.open();
+  try {
+    const ids = await chooseFeedbackRuns(history, options.runs);
+    const runs = (
+      await Promise.all(ids.map(async (id) => ({ id, run: await feedbackRun(history.feedbackSource(id)) })))
+    ).filter(({ run }) => run.findings.length > 0);
+    if (runs.length === 0) {
+      process.stdout.write("Nothing new to share.\n");
+      return;
+    }
+    const comments = renderComments(runs.map(({ run }) => run));
+    if (options.dryRun) {
+      process.stdout.write(`${comments.join("\n\n---\n\n")}\n`);
+      return;
+    }
+    const issue = await findOpenIssue();
+    const labels = runs.reduce((sum, { run }) => sum + run.findings.length, 0);
+    process.stderr.write(
+      [
+        `Sharing ${plural(runs.length, "run")}, ${plural(labels, "label")}, to ${FEEDBACK_REPO}:`,
+        ...runs.map(({ run }) => `  ${run.name}  ${run.repo}  ${run.branch}  ${plural(run.findings.length, "label")}`),
+        issue ? `It goes in a comment on your open issue #${issue.number}.` : "It opens a new feedback issue for you.",
+        `It includes finding summaries and file paths from the reviewed repo${runs.length === 1 ? ", and the full report" : ""}.`,
+        "",
+      ].join("\n"),
+    );
+    if (!options.yes) {
+      if (!process.stdin.isTTY) throw new Error("Run with -y to post without a terminal.");
+      const answer = await confirm({ message: "Post?", initialValue: false });
+      if (isCancel(answer) || !answer) {
+        process.stdout.write("Nothing posted.\n");
+        return;
+      }
+    }
+    const url = await postFeedback(comments, issue);
+    for (const { id, run } of runs) history.markPosted(id, run.findings.map((finding) => finding.number), url);
+    process.stdout.write(`Posted: ${url}\n`);
+  } finally {
+    history.close();
+  }
 }
 
 function parseFindingNumber(value: string): number {
@@ -408,6 +489,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
         model: profile.model,
         debug: options.debug,
         userIntent: options.intent,
+        only: options.only?.map((reviewer) => reviewer.id),
       });
     } catch (error) {
       historyFailed(recording, view, error);

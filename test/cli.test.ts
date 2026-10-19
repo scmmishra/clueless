@@ -94,6 +94,18 @@ describe("clueless review arguments", () => {
     expect(received).toEqual({ run: "6b8cff33", finding: 3, verdict: "invalid", note: "Not reachable." });
   });
 
+  test("parses feedback runs and options", async () => {
+    let received: unknown;
+    await createProgram(
+      async () => {},
+      () => {},
+      async (options) => {
+        received = options;
+      },
+    ).parseAsync(["feedback", "brave-otter-k7m", "calm-heron-x4p", "--dry-run"], { from: "user" });
+    expect(received).toEqual({ runs: ["brave-otter-k7m", "calm-heron-x4p"], dryRun: true, yes: false });
+  });
+
   test("rejects an unknown verdict", async () => {
     const program = createProgram(async () => {}, () => {}).exitOverride().configureOutput({ writeErr: () => {} });
     program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
