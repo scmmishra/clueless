@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { loadExpertFile, loadExpertPrompt } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
@@ -8,6 +9,8 @@ import type { PreparedReview } from "./prepare.ts";
 
 const REVIEWER_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
 const DESIGN_LIMITS: SessionLimits = { maxTurns: 40, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
+// Applies to the review sessions and the blind design turn.
+export const REVIEWER_EFFORT: EffortLevel = "medium";
 
 // Each reviewer reads its prompt from prompts/experts/<id>/. See src/prompts.ts.
 export type Reviewer = {
@@ -100,7 +103,7 @@ async function designBlind(
       describeIntent({ ...intent, authorDesign: [] }),
     ].join("\n"),
     schema: BlindDesignSchema,
-    effort: "high",
+    effort: REVIEWER_EFFORT,
     limits: DESIGN_LIMITS,
     profile,
     readableDir: prepared.baseSnapshot.dir,
@@ -135,7 +138,7 @@ export async function runReviewer(
     systemPrompt: loadExpertPrompt(reviewer.id, { withContract: true }),
     prompt: reviewRequest(reviewer, prepared, intent, design),
     schema: ReviewerOutputSchema,
-    effort: "high",
+    effort: REVIEWER_EFFORT,
     limits: REVIEWER_LIMITS,
     profile,
     readableDir: prepared.snapshot.dir,
