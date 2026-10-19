@@ -11,13 +11,18 @@ import { collectFindings } from "./pipeline/compile.ts";
 import { INTENT_SESSION } from "./pipeline/intent.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult } from "./pipeline/reviewers.ts";
+import type { SynthesisResult } from "./pipeline/synthesis.ts";
 import { IntentBriefSchema, type IntentBrief } from "./schema.ts";
 
 // Every run is recorded here, so reviewers and prompts can be compared across runs and Clueless versions.
 export const HISTORY_PATH = join(homedir(), ".clueless", "history.sqlite");
 
 const CLUELESS_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SCHEMA_VERSION = 1;
+const SCHEMA_VERSION = 2;
+// Upgrades an older database. Key n moves a database from version n - 1 to version n.
+const MIGRATIONS: Record<number, string> = {
+  2: "ALTER TABLE runs ADD COLUMN synthesis TEXT",
+};
 // Other Clueless processes may write at the same time. A write waits this long for their lock.
 export const BUSY_TIMEOUT_MS = 5000;
 
@@ -44,7 +49,8 @@ CREATE TABLE runs (
   user_intent TEXT,
   intent TEXT,
   cost_usd REAL,
-  report TEXT
+  report TEXT,
+  synthesis TEXT
 );
 CREATE TABLE prompts (
   hash TEXT PRIMARY KEY,
@@ -97,6 +103,7 @@ export type RunEnd = {
   status: RunStatus;
   error?: string;
   intent?: IntentBrief;
+  synthesis?: SynthesisResult;
   costUsd: number;
   report?: string;
 };
@@ -144,18 +151,23 @@ export class History {
     db.run(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
     db.run("PRAGMA journal_mode = WAL");
     db.run("PRAGMA foreign_keys = ON");
-    const { user_version: version } = db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? {
-      user_version: 0,
-    };
-    if (version === 0) {
-      db.transaction(() => {
-        db.run(SCHEMA);
-        db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-      })();
-    } else if (version !== SCHEMA_VERSION) {
+    const readVersion = () =>
+      (db.query<{ user_version: number }, []>("PRAGMA user_version").get() ?? { user_version: 0 }).user_version;
+    if (readVersion() > SCHEMA_VERSION) {
       db.close();
-      throw new Error(`${path} has schema version ${version}, expected ${SCHEMA_VERSION}.`);
+      throw new Error(`${path} has schema version ${readVersion()}, newer than this Clueless supports (${SCHEMA_VERSION}).`);
     }
+    // Immediate, and the version is read again inside, so two runs that open the database at once migrate it only once.
+    db.transaction(() => {
+      const version = readVersion();
+      if (version === 0) db.run(SCHEMA);
+      for (let next = version + 1; version > 0 && next <= SCHEMA_VERSION; next++) {
+        const migration = MIGRATIONS[next];
+        if (!migration) throw new Error(`No migration to schema version ${next}.`);
+        db.run(migration);
+      }
+      if (version !== SCHEMA_VERSION) db.run(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    }).immediate();
     return new History(db);
   }
 
@@ -286,7 +298,7 @@ export class RunLog {
     this.db
       .query(
         `UPDATE runs SET finished_at = $finishedAt, status = $status, error = $error, intent = $intent,
-           cost_usd = $costUsd, report = $report
+           cost_usd = $costUsd, report = $report, synthesis = $synthesis
          WHERE id = $id`,
       )
       .run({
@@ -297,6 +309,7 @@ export class RunLog {
         intent: json(end.intent),
         costUsd: end.costUsd,
         report: end.report ?? null,
+        synthesis: json(end.synthesis),
       });
   }
 

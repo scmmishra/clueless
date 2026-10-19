@@ -13,7 +13,8 @@ import {
   type SessionStats,
 } from "./agent.ts";
 import { History, type RunLog } from "./history.ts";
-import { compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
+import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
+import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
 import {
   descriptionFromPullRequest,
   inferIntent,
@@ -244,6 +245,24 @@ async function compileWithProgress(
   return compile;
 }
 
+// Skipped when there are too few groups to connect. A failed session leaves the report without a structure section.
+async function synthesizeWithProgress(
+  prepared: PreparedReview,
+  intent: IntentBrief | undefined,
+  compile: CompileResult,
+  reviewerResults: readonly ReviewerResult[],
+  profile: SessionProfile,
+  view: ProgressView,
+): Promise<SynthesisResult | undefined> {
+  const groups = compile.compiled.groups;
+  if (groups.length < MIN_SYNTHESIS_GROUPS) return undefined;
+  view.start(SYNTHESIS_SESSION, "Synthesis");
+  const synthesis = await synthesize({ prepared, intent, groups, findings: collectFindings(reviewerResults), profile });
+  if (synthesis.error) view.fail(SYNTHESIS_SESSION, synthesis.error);
+  else view.succeed(SYNTHESIS_SESSION, synthesis.items.length > 0 ? plural(synthesis.items.length, "item") : "nothing connects");
+  return synthesis;
+}
+
 // --intent wins. Without it, the branch's pull request is the author's description.
 async function authorDescription(
   prepared: PreparedReview,
@@ -378,6 +397,7 @@ async function reviewAndReport(
     const reviewerResults = await reviewWithBoard(prepared, options.only ?? REVIEWERS, intent, reviewers, view);
     const compile = await compileWithProgress(reviewerResults, profile, view);
     recordSafely(recording, view, () => run?.recordFindings({ reviewerResults, compile }));
+    const synthesis = await synthesizeWithProgress(prepared, intent, compile, reviewerResults, profile, view);
 
     const failed = reviewerResults.filter((result) => result.status === "failed").length;
     view.finish(
@@ -395,6 +415,7 @@ async function reviewAndReport(
       intentError,
       reviewerResults,
       compile,
+      synthesis,
       sessions: view.sessions,
       debug: options.debug,
       reviewerSetup: formatModelEffort(reviewers.model, reviewers.effort),
@@ -409,7 +430,9 @@ async function reviewAndReport(
     if (failed === reviewerResults.length) {
       throw new Error("Every reviewer failed. See Limitations in the report.");
     }
-    recordSafely(recording, view, () => run?.finish({ status: "completed", intent, costUsd: view.costUsd, report }));
+    recordSafely(recording, view, () =>
+      run?.finish({ status: "completed", intent, synthesis, costUsd: view.costUsd, report }),
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     recordSafely(recording, view, () =>

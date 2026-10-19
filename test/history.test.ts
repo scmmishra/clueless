@@ -117,6 +117,32 @@ describe("History", () => {
     db.close();
   });
 
+  test("upgrades a version 1 history and keeps its runs", async () => {
+    const history = History.open(path);
+    const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: false });
+    history.close();
+    const old = new Database(path);
+    old.run("ALTER TABLE runs DROP COLUMN synthesis");
+    old.run("PRAGMA user_version = 1");
+    old.close();
+
+    const upgraded = History.open(path);
+    const { db } = upgraded as unknown as { db: Database };
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 2 });
+    expect(db.query("SELECT id, synthesis FROM runs").all()).toEqual([{ id: run.id, synthesis: null }]);
+    upgraded.close();
+  });
+
+  test("stores the synthesis with the finished run", async () => {
+    const history = History.open(path);
+    const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: false });
+    const synthesis = { items: [], error: "timed out" };
+    run.finish({ status: "completed", synthesis, costUsd: 0.1 });
+    const { db } = history as unknown as { db: Database };
+    expect(db.query("SELECT synthesis FROM runs").get()).toEqual({ synthesis: JSON.stringify(synthesis) });
+    history.close();
+  });
+
   test("opens an existing history without recreating it", async () => {
     const first = History.open(path);
     (await first.startRun({ prepared, model: "claude-opus-5-5", debug: false })).finish({

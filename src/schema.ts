@@ -62,6 +62,22 @@ export const CompiledFindingsSchema = z.object({
   groups: z.array(CompiledGroupSchema),
 });
 
+// A cause or tension that connects several compiled groups. Groups are the numbers the report shows.
+export const SynthesisItemSchema = z.object({
+  kind: z.enum(["cause", "tension"]),
+  title: z.string().min(1),
+  level: z.enum(["decision", "assumption", "structure", "transition", "fit"]).optional(),
+  groups: z.array(z.number().int().positive()),
+  counterfactual: z.string().min(1).optional(),
+  evidence: z.string().min(1),
+  direction: z.string().min(1),
+  wouldBeWrongIf: z.string().min(1),
+});
+
+export const SynthesisOutputSchema = z.object({
+  items: z.array(SynthesisItemSchema),
+});
+
 export const IntentBriefSchema = z.object({
   outcome: z.string().min(1),
   requirements: z.array(z.object({ text: z.string().min(1), source: z.enum(["stated", "inferred"]) })),
@@ -92,3 +108,4 @@ export type Level = z.infer<typeof LevelSchema>;
 // Clueless derives a group's level from its source findings, so Compile does not write it.
 export type CompiledGroup = z.infer<typeof CompiledGroupSchema> & { level: Level };
 export type CompiledFindings = { groups: CompiledGroup[] };
+export type SynthesisItem = z.infer<typeof SynthesisItemSchema>;

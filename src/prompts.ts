@@ -5,6 +5,7 @@ const PROMPT_FILES: Readonly<Record<string, string>> = readPromptFiles();
 
 export const BASE_PROMPT_FILE = "experts/base.md";
 export const OUTPUT_CONTRACT_FILE = "shared/output-contract.md";
+export const SYNTHESIS_PROMPT_FILE = "shared/synthesis.md";
 export const EXPERT_SYSTEM_FILE = "system.md";
 
 function promptFile(path: string): string {
@@ -15,6 +16,10 @@ function promptFile(path: string): string {
 
 export function loadOutputContract(): string {
   return promptFile(OUTPUT_CONTRACT_FILE);
+}
+
+export function loadSynthesisPrompt(): string {
+  return promptFile(SYNTHESIS_PROMPT_FILE);
 }
 
 export function loadExpertFile(expertId: string, file: string): string {

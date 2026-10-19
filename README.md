@@ -19,7 +19,9 @@ Run it again to update. It installs to `~/.local/bin` unless you set `CLUELESS_I
 1. Exports the branch and its merge base into read-only snapshots.
 2. States the change's intent, from the pull request or `--intent`.
 3. Runs twelve reviewers that overlap on purpose. Two judge the approach: one designs its own approach before comparing, and one runs a failure-mode pre-mortem. Three are broad: defects, design decay, and the health of the codebase around the change. Seven go deep on one concern: structure, efficiency, contracts, reuse, defensiveness, intent fit, and readability.
-4. Groups their findings and prints a Markdown report.
+4. Groups their findings.
+5. Looks across the groups for one cause behind several of them, and for recommendations that conflict.
+6. Prints a Markdown report.
 
 Treat findings as questions, not verdicts.
 

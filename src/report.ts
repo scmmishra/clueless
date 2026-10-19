@@ -2,9 +2,10 @@ import type { CompileResult } from "./pipeline/compile.ts";
 import { collectFindings, COMPILE_SESSION } from "./pipeline/compile.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult } from "./pipeline/reviewers.ts";
+import { SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
 import { formatCost, plural } from "./format.ts";
 import type { SessionCost } from "./progress.ts";
-import type { CompiledGroup, Finding, IntentBrief } from "./schema.ts";
+import type { CompiledGroup, Finding, IntentBrief, SynthesisItem } from "./schema.ts";
 
 export type ReportInput = {
   prepared: PreparedReview;
@@ -12,6 +13,8 @@ export type ReportInput = {
   intentError?: string;
   reviewerResults: readonly ReviewerResult[];
   compile: CompileResult;
+  // Missing when synthesis was skipped because there were too few groups.
+  synthesis?: SynthesisResult;
   sessions: readonly SessionCost[];
   debug?: boolean;
   // The model and effort the reviewers ran with.
@@ -52,6 +55,12 @@ export function renderReport(input: ReportInput): string {
     "",
   ];
 
+  const synthesisItems = input.synthesis?.items ?? [];
+  if (synthesisItems.length > 0) {
+    lines.push("## Structure", "");
+    synthesisItems.forEach((item, index) => lines.push(...renderSynthesisItem(item, index + 1)));
+  }
+
   if (groups.length > 0) {
     lines.push("## Findings", "");
     groups.forEach((group, index) => lines.push(...renderGroup(group, index + 1, findingsById)));
@@ -60,6 +69,18 @@ export function renderReport(input: ReportInput): string {
   lines.push("## Limitations", "", ...listOrNone(limitations(input)), "");
   lines.push("## Sessions", "", ...renderSessions(input), "");
   return `${lines.join("\n").trimEnd()}\n`;
+}
+
+// Group numbers match the numbered findings below the section.
+function renderSynthesisItem(item: SynthesisItem, number: number): string[] {
+  const label = item.kind === "tension" ? "Tension" : `Cause (${item.level ?? "unspecified level"})`;
+  const groups = item.groups.map((group) => `${group}`).join(", ");
+  const lines = [`### S${number}. ${item.title}`, "", `${label} · findings ${groups}`, ""];
+  if (item.counterfactual) lines.push(`**If this changed:** ${item.counterfactual}`, "");
+  lines.push(`**Evidence:** ${item.evidence}`, "");
+  lines.push(`**${item.kind === "tension" ? "Position" : "Direction"}:** ${item.direction}`, "");
+  lines.push(`**Would be wrong if:** ${item.wouldBeWrongIf}`, "");
+  return lines;
 }
 
 function intentSource(intent: IntentBrief): string {
@@ -135,6 +156,7 @@ function limitations(input: ReportInput): string[] {
     if (result.status === "failed") items.push(`Reviewer ${result.reviewerId} failed: ${result.error}`);
   }
   if (input.compile.error) items.push(`Compile failed, findings are not grouped: ${input.compile.error}`);
+  if (input.synthesis?.error) items.push(`Synthesis failed, the report has no structure section: ${input.synthesis.error}`);
   const pr = input.intent?.pullRequest;
   if (pr && pr.headCommit !== input.prepared.refs.currentCommit) {
     items.push(`PR #${pr.number}'s head is ${short(pr.headCommit)}, not the reviewed commit. Its description may be out of date.`);
@@ -170,6 +192,11 @@ function renderSessions(input: ReportInput): string[] {
     ]),
     ...(costs.has(COMPILE_SESSION)
       ? [`- ${COMPILE_SESSION}: ${input.compile.error ? "failed" : "done"}${cost(COMPILE_SESSION)}`]
+      : []),
+    ...(input.synthesis
+      ? [
+          `- ${SYNTHESIS_SESSION}: ${input.synthesis.error ? "failed" : plural(input.synthesis.items.length, "item")}${cost(SYNTHESIS_SESSION)}`,
+        ]
       : []),
     "",
     `Estimated total: ${formatCost(total)}`,

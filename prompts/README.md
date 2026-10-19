@@ -33,6 +33,7 @@ The specialist prompts take their rules from an inventory of the review skills l
 
 - `experts/base.md` is the base prompt for Clueless's own prompts. It explains the four review levels and the review philosophy.
 - `shared/output-contract.md` sets the finding format. Every session that reports findings gets it last.
+- `shared/synthesis.md` is the prompt for the synthesis session after compile. It looks for one cause behind several groups, and for groups that conflict.
 
 ## How a prompt is built
 
