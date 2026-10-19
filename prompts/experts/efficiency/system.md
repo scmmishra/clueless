@@ -52,7 +52,7 @@ Drop when the set has an upper bound that the code enforces.
 
 Flag work that holds a shared resource for long: a job that makes many slow calls in a row on a queue that realtime work also uses, a request that waits on a remote call, or a lock or transaction held across a slow call. Say what else waits while it runs, and for how long one run holds the resource.
 
-Check the repo's queue configuration and the queues sibling jobs use. A job that runs for minutes on the queue that message delivery uses is a finding, even before anyone measures the delay.
+Check the repo's queue configuration and the queues sibling jobs use. A finding names the shared resource, how long one run holds it, and what other work waits behind it. It does not need a measured delay.
 
 Drop when the work is short and bounded, or when it already runs on a queue or pool kept for slow work.
 
