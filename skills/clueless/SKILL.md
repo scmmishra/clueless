@@ -1,0 +1,88 @@
+---
+name: clueless
+description: Run Clueless, a design review of a committed git branch, and report its findings. Use when the user asks for a Clueless review, a design review of a branch, or help with a Clueless report or its labels. Never run a review without the user's explicit permission, because it takes minutes and uses many tokens. Labelling findings with `clueless label` needs no permission.
+---
+
+# Clueless
+
+Clueless reviews a committed branch for the long-term health of the codebase. It asks whether the change took the right approach, and it looks for defects and design problems. A panel of reviewers reads the branch, a compile step groups their findings, and a synthesis step looks for larger problems behind several findings. The result is a Markdown report.
+
+## Before you run it
+
+A review is slow and expensive. Follow these rules.
+
+1. **Never run it without explicit permission.** A request for a review counts as permission. A request to look at the code, or a general question, does not. If you are unsure, ask.
+2. **Tell the user the cost before you run it.** Say that it may take a while and use many tokens. Give these figures from past runs, at API prices. If the user is on a plan, the runs count against their plan limit instead.
+   - A one-line change: under $1, and about a minute.
+   - A medium branch of about 20 files: $1 to $6, and 3 to 6 minutes.
+   - A large branch of 50 files or more: $10 to $15, and about 10 minutes.
+   - `--model sonnet` costs about a quarter as much as the default Opus. It is a good choice for small changes.
+3. **Do not run it on unfinished work.** Check for signs that the feature is not done. Check `git status` for uncommitted changes. Look for a branch name, commit messages, or conversation that says WIP, "in progress", or "partial". Look for TODOs and failing tests in the change. If you see any, tell the user and ask whether to wait. If the user still wants the review, run it.
+4. **Clueless reviews committed code only.** Uncommitted changes are not in the review. If there are any, tell the user so they know what the review does not cover.
+
+## Running it
+
+Run it from inside the repository, and write the report to a file:
+
+```sh
+clueless review <branch> -o review.md
+```
+
+- The branch defaults to the current one. The base defaults to the remote's default branch.
+- Reviews take minutes. Run the command in the background, and tell the user you are waiting. Do not poll in a loop.
+- **Fetch first when the base may be old.** Clueless never fetches. If the branch has a pull request, or you know the base moved, run `git fetch origin <base> <branch>`, and review `origin/<branch>`. A stale base makes the review cover other people's changes. If the report lists far more changed files than the pull request has, that is why. Fetch and run again.
+- The author's description comes from the branch's pull request. Pass `--intent "<text>"` when there is none or it is out of date.
+
+Choose options by the size of the change:
+
+| Option | Use it for |
+|---|---|
+| `--model sonnet` | Small or search-heavy changes. Cheaper, with less depth. |
+| `--reasoning high` | When the user wants more depth and accepts the cost. |
+| `--only <names>` | A partial review. It takes reviewer names or a layer: `approach`, `generalists`, `specialists`. Say that the review is partial. |
+| `--fresh-intent` | The intent brief is reused for the same commit and description. Use this to infer it again. |
+
+Do not use `--debug` for a real review. It runs on a small model and is only a test of the setup.
+
+## When the run finishes
+
+The report header names the run, for example `Run brave-otter-k7m.` Keep that name. You need it for labels.
+
+**Validate the findings before you show them.** The findings are questions, not verdicts. Reviewers read the code, but they do get things wrong. For each finding:
+
+1. Read the cited files and lines in the repository, at the reviewed commit.
+2. Check that the claim holds. Look for a guard, a caller, or a reason in the code that the reviewer missed.
+3. Decide on a verdict: `real`, `overstated` (true but the cost or priority is too high), or `invalid`.
+
+Do the checking yourself. Do not pass the report on unchecked. Give the highest-priority findings the most care.
+
+**Show the user the result, with the structure first.**
+
+1. Start with the `## Structure` section if the report has one. These items name larger problems behind several findings. Give them the most space and the clearest emphasis. For each item, say the problem in plain words, which findings it explains, what would remain after the fix, and what you checked. If you found that part of it does not hold, say so.
+2. Then show the findings, highest priority first. Say which ones you checked and your verdict. Group findings that an item in Structure covers under that item.
+3. Say what the review did not cover: the Limitations section, a partial run, and uncommitted changes.
+4. Mention the run name, so the user can refer to the run later.
+
+Do not change code because of a finding unless the user asks. Offer to.
+
+## Labels
+
+Labels record your verdict on each finding, so runs can be compared later. They are how Clueless gets feedback.
+
+```sh
+clueless label <run>                                  # list the run's findings and labels
+clueless label <run> <number> <verdict> --note "<why>"
+```
+
+- `<run>` is the run name, such as `brave-otter-k7m`.
+- `<number>` is the finding's number in the report. Structure items are not findings and cannot be labelled.
+- The verdicts are `real`, `overstated` and `invalid`.
+- Add a short note when the reason is not obvious. Say what you found in the code.
+
+**You do not need permission to label.** Label a finding once you have checked it against the code. Do it as you go, and do not wait to be asked.
+
+- Label again when you learn something new. The latest label replaces the earlier one. Examples: the user tells you the finding is wrong, the user fixes it and you see the fix, or you read more of the code and change your mind.
+- Label only what you have checked. Leave a finding unlabelled when you could not decide.
+- A label is your judgement of the finding, not of how much the user likes it. A finding the user chooses not to act on can still be `real`.
+
+When the user gives a verdict or a reason, record it as the note.

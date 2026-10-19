@@ -14,6 +14,12 @@ gh api repos/scmmishra/clueless/contents/install.sh -H "Accept: application/vnd.
 
 Run it again to update. It installs to `~/.local/bin` unless you set `CLUELESS_INSTALL_DIR`.
 
+To let Claude Code run Clueless for you, install the agent skill. It tells the agent to ask before it runs a review, to check the findings, and to label them:
+
+```sh
+mkdir -p ~/.claude/skills/clueless && gh api repos/scmmishra/clueless/contents/skills/clueless/SKILL.md -H "Accept: application/vnd.github.raw" > ~/.claude/skills/clueless/SKILL.md
+```
+
 ## How it works
 
 1. Exports the branch and its merge base into read-only snapshots.
