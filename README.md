@@ -37,7 +37,7 @@ clueless review my-branch -o review.md
 - `--debug` runs a cheap Haiku pass to test the setup.
 - `--model sonnet` runs the specialists on another model. It accepts `opus`, `sonnet`, `haiku` or a full model ID. The default is `opus`.
 - `--reasoning high` sets the specialists' effort: `low`, `medium`, `high`, `xhigh` or `max`. The default is `medium`.
-- `--only contracts,reuse` runs only those specialists. Use it to test a specialist without paying for a full review.
+- `--only contracts,reuse` runs only those reviewers. It also takes a layer: `approach`, `generalists` or `specialists`. Use it to test part of the panel without paying for a full review.
 - A run reuses the intent brief of an earlier run on the same commit and PR description. `--fresh-intent` infers it again.
 - A full review costs a few dollars and takes a few minutes.
 

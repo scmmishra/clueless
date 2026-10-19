@@ -35,9 +35,18 @@ describe("clueless review arguments", () => {
     expect(options?.only?.map((reviewer) => reviewer.id)).toEqual(["reuse", "contracts"]);
   });
 
+  test("selects whole layers in --only, mixed with reviewer ids", async () => {
+    const options = await parseReview(["--only", "generalists,efficiency"]);
+    expect(options?.only?.map((reviewer) => reviewer.id)).toEqual(["codebase-health", "defects", "design", "efficiency"]);
+    expect((await parseReview(["--only", "approach"]))?.only?.map((reviewer) => reviewer.id)).toEqual([
+      "alternatives",
+      "failure-modes",
+    ]);
+  });
+
   test("rejects an unknown reviewer in --only", async () => {
     await expect(parseReviewStrictly(["--only", "contract"])).rejects.toThrow(
-      "Unknown reviewer contract",
+      "Unknown reviewer or layer contract",
     );
   });
 

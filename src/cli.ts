@@ -115,7 +115,11 @@ export function createProgram(onReview: ReviewHandler = runReview): Command {
         // Debug fixes the model and effort for every session.
         .conflicts(["model", "reasoning"]),
     )
-    .option("--only <ids>", "run only these reviewers, comma-separated, to test them cheaply", parseReviewerIds)
+    .option(
+      "--only <names>",
+      "run only these reviewers or layers (approach, generalists, specialists), comma-separated",
+      parseReviewerIds,
+    )
     .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)

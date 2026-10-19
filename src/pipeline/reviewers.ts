@@ -47,13 +47,22 @@ export const REVIEWERS: readonly Reviewer[] = [
   { id: "readability", name: "Readability", layer: "specialist" },
 ];
 
-// The reviewers with these ids, in REVIEWERS order. Throws on an unknown id.
-export function selectReviewers(ids: readonly string[]): Reviewer[] {
-  const unknown = ids.filter((id) => !REVIEWERS.some((reviewer) => reviewer.id === id));
+// A layer is named by its key or its display name, so "generalist" and "generalists" both work.
+function layerOf(name: string): ReviewerLayer | undefined {
+  return (Object.keys(LAYER_NAMES) as ReviewerLayer[]).find(
+    (layer) => layer === name || LAYER_NAMES[layer].toLowerCase() === name.toLowerCase(),
+  );
+}
+
+// The reviewers with these ids, or in these layers, in REVIEWERS order. Throws on an unknown name.
+export function selectReviewers(names: readonly string[]): Reviewer[] {
+  const layers = new Set(names.flatMap((name) => layerOf(name) ?? []));
+  const unknown = names.filter((name) => !layerOf(name) && !REVIEWERS.some((reviewer) => reviewer.id === name));
   if (unknown.length > 0) {
-    throw new Error(`Unknown reviewer ${unknown.join(", ")}. Choose from ${REVIEWERS.map((reviewer) => reviewer.id).join(", ")}.`);
+    const choices = [...Object.values(LAYER_NAMES).map((name) => name.toLowerCase()), ...REVIEWERS.map((reviewer) => reviewer.id)];
+    throw new Error(`Unknown reviewer or layer ${unknown.join(", ")}. Choose from ${choices.join(", ")}.`);
   }
-  return REVIEWERS.filter((reviewer) => ids.includes(reviewer.id));
+  return REVIEWERS.filter((reviewer) => names.includes(reviewer.id) || layers.has(reviewer.layer));
 }
 
 // At most this many reviewers run at once, to stay under rate limits.
