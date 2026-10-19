@@ -84,7 +84,7 @@ The report header names the run, for example `Run brave-otter-k7m.` Keep that na
 
 1. Read the cited files and lines in the repository, at the reviewed commit.
 2. Check that the claim holds. Look for a guard, a caller, or a reason in the code that the reviewer missed.
-3. Decide on a verdict: `real`, `overstated` (true but the cost or priority is too high), or `invalid`.
+3. Decide on a verdict: `real`, `overstated` (true but the cost or priority is too high), `intentional` (true, but the author chose it knowingly and for a reason), or `invalid`.
 
 Do the checking yourself. Do not pass the report on unchecked. Give the highest-priority findings the most care.
 
@@ -108,7 +108,7 @@ clueless label <run> <number> <verdict> --note "<why>"
 
 - `<run>` is the run name, such as `brave-otter-k7m`.
 - `<number>` is the finding's number in the report. Structure items are not findings and cannot be labelled.
-- The verdicts are `real`, `overstated` and `invalid`.
+- The verdicts are `real`, `overstated`, `intentional` and `invalid`.
 - Add a short note when the reason is not obvious. Say what you found in the code.
 
 **You do not need permission to label.** Label a finding once you have checked it against the code. Do it as you go, and do not wait to be asked. The data never leaves the devise unless the user does it themselves.
@@ -116,5 +116,6 @@ clueless label <run> <number> <verdict> --note "<why>"
 - Label again when you learn something new. The latest label replaces the earlier one. Examples: the user tells you the finding is wrong, the user fixes it and you see the fix, or you read more of the code and change your mind.
 - Label only what you have checked. Leave a finding unlabelled when you could not decide.
 - A label is your judgement of the finding, not of how much the user likes it. A finding the user chooses not to act on can still be `real`.
+- Use `intentional` when the author made the choice knowingly and the reason holds. Examples are a trade-off documented in a comment, or work deliberately deferred. If the user simply decides not to fix a finding, it is still `real`.
 
 When the user gives a verdict or a reason, record it as the note.

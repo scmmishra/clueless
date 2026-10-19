@@ -132,7 +132,7 @@ export type RunStatus = "completed" | "failed" | "interrupted";
 
 export type ResolvedRun = { id: string; name: string; branch: string; startedAt: string };
 
-export const VERDICTS = ["real", "invalid", "overstated"] as const;
+export const VERDICTS = ["real", "invalid", "overstated", "intentional"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
 // A compiled group as the report numbers it, with its label if it has one.

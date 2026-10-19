@@ -58,7 +58,7 @@ clueless label brave-otter-k7m              # list the run's findings and labels
 clueless label brave-otter-k7m 3 invalid --note "The flag is internal already"
 ```
 
-Verdicts are `real`, `invalid` and `overstated`. The number is the finding's number in the report.
+Verdicts are `real`, `invalid`, `overstated` and `intentional`. Use `intentional` when the finding is correct, but the author made that choice knowingly and for a reason. The number is the finding's number in the report.
 
 ## Development
 

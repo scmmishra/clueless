@@ -98,8 +98,16 @@ describe("clueless review arguments", () => {
     const program = createProgram(async () => {}, () => {}).exitOverride().configureOutput({ writeErr: () => {} });
     program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
     await expect(program.parseAsync(["label", "6b8cff33", "3", "wrong"], { from: "user" })).rejects.toThrow(
-      "Choose from real, invalid, overstated",
+      "Choose from real, invalid, overstated, intentional",
     );
+  });
+
+  test("accepts the intentional verdict", async () => {
+    let received: unknown;
+    await createProgram(async () => {}, (options) => {
+      received = options;
+    }).parseAsync(["label", "6b8cff33", "2", "intentional"], { from: "user" });
+    expect(received).toEqual({ run: "6b8cff33", finding: 2, verdict: "intentional" });
   });
 
   test("accepts both branches", async () => {

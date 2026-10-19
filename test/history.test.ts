@@ -243,8 +243,9 @@ describe("labels", () => {
     expect(history.resolveRun(name).id).toBe(runId);
     history.label(runId, 2, "invalid", "The flag is internal already.");
     history.label(runId, 2, "overstated");
+    history.label(runId, 1, "intentional", "Deferred on purpose.");
     expect(history.labelledGroups(runId)).toEqual([
-      { number: 1, priority: "medium", summary: "First." },
+      { number: 1, priority: "medium", summary: "First.", verdict: "intentional", note: "Deferred on purpose." },
       { number: 2, priority: "medium", summary: "Second.", verdict: "overstated" },
     ]);
     history.close();
