@@ -11,7 +11,7 @@ Clueless reviews a committed branch for the long-term health of the codebase. It
 
 A review is slow and expensive. Follow these rules.
 
-1. **Never run it without explicit permission.** A request for a review counts as permission. A request to look at the code, or a general question, does not. If you are unsure, ask.
+1. **Never run it without explicit permission.** A request for a "clueless review" counts as permission. A request to look at the code, or a general question, does not. If you are unsure, ask.
 2. **Tell the user the cost before you run it.** Say that it may take a while and use many tokens. Give these figures from past runs, at API prices. If the user is on a plan, the runs count against their plan limit instead.
    - A one-line change: under $1, and about a minute.
    - A medium branch of about 20 files: $1 to $6, and 3 to 6 minutes.
@@ -31,7 +31,7 @@ clueless review <branch> -o review.md
 - The branch defaults to the current one. The base defaults to the remote's default branch.
 - Reviews take minutes. Run the command in the background, and tell the user you are waiting. Do not poll in a loop.
 - **Fetch first when the base may be old.** Clueless never fetches. If the branch has a pull request, or you know the base moved, run `git fetch origin <base> <branch>`, and review `origin/<branch>`. A stale base makes the review cover other people's changes. If the report lists far more changed files than the pull request has, that is why. Fetch and run again.
-- The author's description comes from the branch's pull request. Pass `--intent "<text>"` when there is none or it is out of date.
+- The author's description comes from the branch's pull request. Pass `--intent "<text>"` when there is none or it is out of date, the intent has to document the goal of the change being worked on, and does not have to state what is obvious from the code
 
 Choose options by the size of the change:
 
@@ -43,6 +43,38 @@ Choose options by the size of the change:
 | `--fresh-intent` | The intent brief is reused for the same commit and description. Use this to infer it again. |
 
 Do not use `--debug` for a real review. It runs on a small model and is only a test of the setup.
+
+## Available specialists
+
+Specialists are grouped in layers, each layer takes a look at the code at specific depths.
+
+**Approach reviewers** judge the whole change.
+
+| Agent | What it does |
+|---|---|
+| `alternatives` | Designs its own approach from the intent and the base code before it sees the branch (the `alternatives:design` session), then challenges the branch's framing, mechanism and placement. |
+| `failure-modes` | Constructs production incidents step by step, and flags one-way doors that are costly to undo. |
+
+**Generalists** are broad and overlap the specialists on purpose.
+
+| Agent | What it does |
+|---|---|
+| `defects` | Finds behaviour that is wrong today: broken requirements, state and concurrency bugs, data integrity, permissions, and config mistakes. Built from the 97 skills. |
+| `design` | Finds design decay across the change, such as change propagation, duplicated knowledge, dependency disorder and blurred concepts. Built from brooks-lint. |
+| `codebase-health` | Judges the system around the change, as far as the change's reach, using the boy scout rule, Chesterton's fence, YAGNI, KISS, the Law of Demeter, least astonishment and single responsibility. It may report findings that rest on design quality alone. |
+
+**Specialists** go deep on one concern.
+
+| Agent | What it does |
+|---|---|
+| `structure` | Judges where code lives, what it depends on, and whether each unit pays for itself. |
+| `efficiency` | Counts the queries, calls and polling that one request or job causes, and long work that holds a shared queue or thread. |
+| `contracts` | Judges what the change exposes to other code and systems, and the shape of stored data. |
+| `reuse` | Finds code the repo, its dependencies or the platform already has, and calls that skip an existing entry point. |
+| `defensiveness` | Judges guards, rescues and error handling: unreachable checks and swallowed failures. |
+| `intent-fit` | Checks that the change does what the brief asks, and nothing beside it. |
+| `readability` | Reports repeated departures from the repo's own style. |
+
 
 ## When the run finishes
 
@@ -63,7 +95,7 @@ Do the checking yourself. Do not pass the report on unchecked. Give the highest-
 3. Say what the review did not cover: the Limitations section, a partial run, and uncommitted changes.
 4. Mention the run name, so the user can refer to the run later.
 
-Do not change code because of a finding unless the user asks. Offer to.
+Do not change code because of a finding unless the user asks. Offer to. Always use a simple language to explain the issue, there's chance the user has not read any code you wrote and may be blind to the changes.
 
 ## Labels
 
@@ -79,7 +111,7 @@ clueless label <run> <number> <verdict> --note "<why>"
 - The verdicts are `real`, `overstated` and `invalid`.
 - Add a short note when the reason is not obvious. Say what you found in the code.
 
-**You do not need permission to label.** Label a finding once you have checked it against the code. Do it as you go, and do not wait to be asked.
+**You do not need permission to label.** Label a finding once you have checked it against the code. Do it as you go, and do not wait to be asked. The data never leaves the devise unless the user does it themselves.
 
 - Label again when you learn something new. The latest label replaces the earlier one. Examples: the user tells you the finding is wrong, the user fixes it and you see the fix, or you read more of the code and change your mind.
 - Label only what you have checked. Leave a finding unlabelled when you could not decide.
