@@ -2,14 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { skillNudge, updateNudge } from "../src/nudge.ts";
 
 describe("skillNudge", () => {
-  test("suggests installing a missing skill and updating an outdated one", () => {
-    expect(skillNudge({ status: "missing" }).at(-1)).toBe("Run clueless skill install to add it.");
-    expect(skillNudge({ status: "outdated" }).at(-1)).toBe("Run clueless skill update to update it.");
+  test("suggests updating an outdated skill, and installing a missing one when asked to", () => {
+    expect(skillNudge({ status: "outdated" }, false)).toEqual(["The agent skill is out of date. Run clueless skill update."]);
+    expect(skillNudge({ status: "missing" }, true)).toEqual([
+      "The agent skill is not installed. Run clueless skill install to add it.",
+    ]);
+    expect(skillNudge({ status: "missing" }, false)).toEqual([]);
   });
 
   test("says nothing about a current skill or an unknown state", () => {
-    expect(skillNudge({ status: "current", version: "0.2.4" })).toEqual([]);
-    expect(skillNudge(undefined)).toEqual([]);
+    expect(skillNudge({ status: "current", version: "0.2.4" }, true)).toEqual([]);
+    expect(skillNudge(undefined, true)).toEqual([]);
   });
 });
 

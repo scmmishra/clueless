@@ -35,6 +35,18 @@ export async function skillState(target: SkillTarget = SKILL_TARGET): Promise<Sk
   return { status: !same && older ? "outdated" : "current", ...(version ? { version } : {}) };
 }
 
+// One sentence per state, shared by the skill status command and the nudges, so they describe a state the same way.
+export function describeSkill(state: SkillState): string {
+  switch (state.status) {
+    case "missing":
+      return "The agent skill is not installed. Run clueless skill install to add it.";
+    case "outdated":
+      return "The agent skill is out of date. Run clueless skill update.";
+    case "current":
+      return "The agent skill is up to date.";
+  }
+}
+
 // Compares the installed skill with this binary's, without the stamp.
 function sameText(installed: string, target: SkillTarget): boolean {
   return installed.replace(STAMP, "").trimEnd() === target.text.trimEnd();

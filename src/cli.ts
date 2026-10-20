@@ -16,7 +16,7 @@ import { confirm, isCancel, multiselect } from "@clack/prompts";
 import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
 import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
-import { installSkill, removeSkill, SKILL_PATH, skillState, updateSkill } from "./skill.ts";
+import { describeSkill, installSkill, removeSkill, SKILL_PATH, skillState, updateSkill } from "./skill.ts";
 import { skillStateOf, upgrade } from "./upgrade.ts";
 import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
 import { checkForUpdates } from "./update-check.ts";
@@ -223,10 +223,8 @@ async function print(message: Promise<string>): Promise<void> {
 async function skillStatus(json: boolean): Promise<string> {
   const state = await skillState();
   if (json) return JSON.stringify(state);
-  if (state.status === "missing") return "The agent skill is not installed. Run clueless skill install to add it.";
-  const from = state.version ? `Clueless ${state.version}` : "an unknown version";
-  if (state.status === "outdated") return `The agent skill is out of date. It is from ${from}. Run clueless skill update.`;
-  return `The agent skill is up to date. It is from ${from}.`;
+  if (state.status === "missing") return describeSkill(state);
+  return `${describeSkill(state)}\nInstalled by ${state.version ? `Clueless ${state.version}` : "an unknown version"}.`;
 }
 
 export async function runUpgrade(): Promise<void> {
@@ -235,11 +233,11 @@ export async function runUpgrade(): Promise<void> {
   const result = await upgrade({ current: packageJson.version, binaryPath: process.execPath });
   if (result.status === "latest") {
     process.stdout.write(`Clueless ${result.version} is the latest release.\n`);
-    writeNudge(skillNudge(await skillState()));
+    writeNudge(skillNudge(await skillState(), true));
     return;
   }
   process.stdout.write(`Upgraded Clueless ${result.from} to ${result.to}.\n`);
-  writeNudge(skillNudge(await skillStateOf(process.execPath)));
+  writeNudge(skillNudge(await skillStateOf(process.execPath), true));
 }
 
 export type FeedbackOptions = { runs: string[]; dryRun: boolean; yes: boolean };
