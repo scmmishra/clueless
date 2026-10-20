@@ -4,8 +4,8 @@ import { dirname, join } from "node:path";
 import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
 import { runGh, type GhRunner } from "./gh.ts";
+import { latestVersion } from "./release.ts";
 import { skillState, type SkillState } from "./skill.ts";
-import { latestVersion } from "./upgrade.ts";
 
 const CACHE_PATH = join(homedir(), ".clueless", "update-check.json");
 // The latest release is read from GitHub at most once a day, including after a failed attempt.

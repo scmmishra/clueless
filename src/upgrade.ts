@@ -1,9 +1,9 @@
 import { chmod, mkdtemp, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { runGh, type GhRunner } from "./gh.ts";
+import { latestVersion, RELEASE_REPO } from "./release.ts";
 import type { SkillState } from "./skill.ts";
 
-export const RELEASE_REPO = "scmmishra/clueless";
 // The asset name scripts/build.ts produces and install.sh downloads.
 export const RELEASE_ASSET = "clueless-darwin-arm64";
 
@@ -16,13 +16,6 @@ export type UpgradeTarget = {
 export type UpgradeResult =
   | { status: "latest"; version: string }
   | { status: "upgraded"; from: string; to: string };
-
-export async function latestVersion(gh: GhRunner = runGh, timeoutMs?: number): Promise<string> {
-  const tag = await gh(["release", "view", "-R", RELEASE_REPO, "--json", "tagName", "--jq", ".tagName"], undefined, {
-    timeoutMs,
-  });
-  return tag.replace(/^v/, "");
-}
 
 // Replaces the binary with the latest release. The download goes into a folder next to the binary first, so a failed
 // download leaves the installed binary in place, and the final rename stays on one file system.
