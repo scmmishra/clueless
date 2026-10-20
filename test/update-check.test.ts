@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SkillState } from "../src/skill.ts";
-import { checkForUpdates, settleUpdateCheck, type UpdateCheckSource } from "../src/update-check.ts";
+import { checkForUpdates, type UpdateCheckSource } from "../src/update-check.ts";
 
 let folder: string;
 let releaseCalls: number;
@@ -57,6 +57,35 @@ describe("checkForUpdates", () => {
     expect(releaseCalls).toBe(0);
   });
 
+  test("bounds the lookup with a timeout", async () => {
+    let timeoutMs: number | undefined;
+    await checkForUpdates(
+      source({
+        gh: async (_args, _input, options) => {
+          timeoutMs = options?.timeoutMs;
+          return "v0.2.5";
+        },
+      }),
+    );
+    expect(timeoutMs).toBeGreaterThan(0);
+  });
+
+  test("records a failed lookup, keeping the last known release, and waits a day to retry", async () => {
+    const failing = (now: number) =>
+      source({
+        now: () => now,
+        gh: async () => {
+          releaseCalls += 1;
+          throw new Error("offline");
+        },
+      });
+    await checkForUpdates(source());
+    const day = 25 * 60 * 60 * 1000;
+    expect((await checkForUpdates(failing(1_000_000_000 + day))).newer).toBe("0.2.5");
+    await checkForUpdates(failing(1_000_000_000 + day + 60 * 60 * 1000));
+    expect(releaseCalls).toBe(2);
+  });
+
   test("a failed check reports nothing instead of throwing", async () => {
     const failing = source({
       gh: async () => {
@@ -67,12 +96,5 @@ describe("checkForUpdates", () => {
       },
     });
     expect(await checkForUpdates(failing)).toEqual({ skill: { status: "missing" } });
-  });
-});
-
-describe("settleUpdateCheck", () => {
-  test("gives up on a slow check", async () => {
-    const slow = new Promise<never>(() => {});
-    expect(await settleUpdateCheck(slow, 10)).toBeUndefined();
   });
 });

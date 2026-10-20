@@ -19,7 +19,7 @@ import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments
 import { installSkill, removeSkill, SKILL_PATH, skillState, updateSkill } from "./skill.ts";
 import { skillStateOf, upgrade } from "./upgrade.ts";
 import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
-import { checkForUpdates, settleUpdateCheck } from "./update-check.ts";
+import { checkForUpdates } from "./update-check.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
 import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
@@ -53,8 +53,6 @@ const INTERRUPTED_EXIT_CODE = 130;
 const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const MODEL_NAMES: Record<string, string> = { opus: OPUS_MODEL, sonnet: SONNET_MODEL, haiku: HAIKU_MODEL };
 const EFFORT_LEVELS: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
-// How long a finished review waits for the update check before it exits without a notice.
-const UPDATE_CHECK_WAIT_MS = 2000;
 
 export type ReviewOptions = {
   currentBranch: string;
@@ -516,7 +514,7 @@ export async function runReview(options: ReviewOptions): Promise<void> {
     view.stop();
     recording.history?.close();
   }
-  writeNudge(updateNudge(await settleUpdateCheck(updates, UPDATE_CHECK_WAIT_MS)));
+  writeNudge(updateNudge(await updates));
 }
 
 async function reviewWithProgress(options: ReviewOptions, view: ProgressView, recording: Recording): Promise<void> {

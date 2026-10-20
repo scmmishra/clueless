@@ -17,8 +17,10 @@ export type UpgradeResult =
   | { status: "latest"; version: string }
   | { status: "upgraded"; from: string; to: string };
 
-export async function latestVersion(gh: GhRunner = runGh): Promise<string> {
-  const tag = await gh(["release", "view", "-R", RELEASE_REPO, "--json", "tagName", "--jq", ".tagName"]);
+export async function latestVersion(gh: GhRunner = runGh, timeoutMs?: number): Promise<string> {
+  const tag = await gh(["release", "view", "-R", RELEASE_REPO, "--json", "tagName", "--jq", ".tagName"], undefined, {
+    timeoutMs,
+  });
   return tag.replace(/^v/, "");
 }
 

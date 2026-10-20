@@ -8,8 +8,11 @@ import { skillState, type SkillState } from "./skill.ts";
 import { latestVersion } from "./upgrade.ts";
 
 const CACHE_PATH = join(homedir(), ".clueless", "update-check.json");
-// The latest release is read from GitHub at most once a day.
+// The latest release is read from GitHub at most once a day, including after a failed attempt.
 const CHECK_INTERVAL_MS = 24 * 60 * 60 * 1000;
+// A review starts the check first and awaits it last, so the lookup has the whole review to finish. A command with
+// nothing to review waits this long at most.
+const LOOKUP_TIMEOUT_MS = 3000;
 
 export type UpdateStatus = {
   // Set when a release newer than this Clueless exists.
@@ -36,7 +39,8 @@ const DEFAULT_SOURCE: UpdateCheckSource = {
   skill: () => skillState(),
 };
 
-type Cache = { checkedAt: number; latest: string };
+// latest is absent when no lookup has succeeded yet.
+type Cache = { checkedAt: number; latest?: string };
 
 // Start it early and await it later, so the network call overlaps other work. It never rejects: a failed check
 // reports nothing, because an update notice is never worth failing a command for.
@@ -49,33 +53,22 @@ export async function checkForUpdates(source: UpdateCheckSource = DEFAULT_SOURCE
   return { ...(newer ? { newer } : {}), skill };
 }
 
-async function latestRelease(source: UpdateCheckSource): Promise<string> {
+// A failed lookup is recorded too, keeping the last known release, so a bad network costs one lookup a day.
+async function latestRelease(source: UpdateCheckSource): Promise<string | undefined> {
   const cache = await readCache(source.cachePath);
   if (cache && source.now() - cache.checkedAt < CHECK_INTERVAL_MS) return cache.latest;
-  const latest = await latestVersion(source.gh);
+  const latest = await latestVersion(source.gh, LOOKUP_TIMEOUT_MS).catch(() => cache?.latest);
   await mkdir(dirname(source.cachePath), { recursive: true });
-  await Bun.write(source.cachePath, JSON.stringify({ checkedAt: source.now(), latest } satisfies Cache));
+  await Bun.write(source.cachePath, JSON.stringify({ checkedAt: source.now(), ...(latest ? { latest } : {}) } satisfies Cache));
   return latest;
 }
 
 async function readCache(path: string): Promise<Cache | undefined> {
   try {
     const cache = (await Bun.file(path).json()) as Partial<Cache>;
-    return typeof cache.checkedAt === "number" && typeof cache.latest === "string" ? (cache as Cache) : undefined;
+    const valid = typeof cache.checkedAt === "number" && (cache.latest === undefined || typeof cache.latest === "string");
+    return valid ? (cache as Cache) : undefined;
   } catch {
     return undefined;
-  }
-}
-
-// Waits for the check, up to a limit, so a slow network never delays the end of a command.
-export async function settleUpdateCheck(check: Promise<UpdateStatus>, limitMs: number): Promise<UpdateStatus | undefined> {
-  let timer: Timer | undefined;
-  const timeout = new Promise<undefined>((resolve) => {
-    timer = setTimeout(resolve, limitMs);
-  });
-  try {
-    return await Promise.race([check, timeout]);
-  } finally {
-    clearTimeout(timer);
   }
 }
