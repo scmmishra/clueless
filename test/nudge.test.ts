@@ -17,7 +17,7 @@ describe("skillNudge", () => {
   });
 
   test("says nothing about current skills or an unknown state", () => {
-    expect(skillNudge([{ agent: "claude", status: "current", version: "0.2.4" }], true)).toEqual([]);
+    expect(skillNudge([{ agent: "claude", status: "current" }], true)).toEqual([]);
     expect(skillNudge(undefined, true)).toEqual([]);
   });
 });

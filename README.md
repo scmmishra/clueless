@@ -16,7 +16,7 @@ It installs to `~/.local/bin` unless you set `CLUELESS_INSTALL_DIR`.
 
 To update, run `clueless upgrade`. It replaces the binary with the latest release. On 0.2.3 and earlier, run the install command again.
 
-Clueless tells you when to update. After a review, it says when a newer release exists or the agent skill is out of date. It reads the latest release from GitHub at most once a day. After an upgrade, it says when the skill needs installing or updating.
+Clueless tells you when to update. After a review, it says when a newer release exists or the agent skill is out of date. It reads the latest release and skill from GitHub at most once a day. After an upgrade, it says when the skill needs installing or updating.
 
 To let Claude Code or Codex run Clueless for you, install the agent skill. It tells the agent to ask before it runs a review, to check the findings, and to label them:
 
@@ -26,7 +26,7 @@ clueless skill install
 
 In a terminal, it asks which agents to install for. The agents found on this machine start selected. Pass `--agent claude` or `--agent codex` to skip the question. The skill goes in `~/.claude/skills/clueless` and `~/.codex/skills/clueless`. The reviews still run on Claude, so Codex users need Claude Code installed and logged in too.
 
-Each Clueless carries the skill that matches it. `clueless skill status` shows each agent's copy, `clueless skill update` replaces every out-of-date copy, and `clueless skill remove` asks which copies to delete. An update replaces any edits you made to the installed skill.
+The skill is read from `main` on GitHub, so a skill fix needs no new release. `clueless skill status` shows whether each agent's copy matches `main`, `clueless skill update` replaces every copy that does not, and `clueless skill remove` asks which copies to delete.
 
 ## How it works
 

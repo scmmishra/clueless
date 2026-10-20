@@ -4,52 +4,55 @@ import { intro, isCancel, multiselect, outro } from "@clack/prompts";
 import {
   AGENTS,
   agentSkillStates,
-  BUNDLED_SKILL,
   deleteSkill,
-  matchesBundled,
-  skillState,
+  fetchSkill,
+  skillPath,
+  skillStatus,
   skillStatusLine,
-  skillTarget,
   writeSkill,
   type AgentId,
-  type BundledSkill,
+  type PublishedSkill,
   type SkillAgent,
-  type SkillState,
+  type SkillStatus,
 } from "./skill.ts";
 
 export type SkillCommandOptions = {
   // Acts on this agent only, without asking.
   agent?: AgentId;
   agents?: readonly SkillAgent[];
-  bundled?: BundledSkill;
+  fetch?: () => Promise<PublishedSkill>;
   // Asks which agents to act on. Off without a terminal, so agents and scripts get the defaults.
   interactive?: boolean;
 };
 
-type Resolved = { agents: readonly SkillAgent[]; bundled: BundledSkill; interactive: boolean };
+type Resolved = { agents: readonly SkillAgent[]; fetch: () => Promise<PublishedSkill>; interactive: boolean };
 
 function resolve(options: SkillCommandOptions): Resolved {
   return {
-    agents: options.agents ?? AGENTS,
-    bundled: options.bundled ?? BUNDLED_SKILL,
+    agents: options.agent ? (options.agents ?? AGENTS).filter((agent) => agent.id === options.agent) : (options.agents ?? AGENTS),
+    fetch: options.fetch ?? (() => fetchSkill()),
     interactive: options.interactive ?? (process.stdin.isTTY === true && !options.agent),
   };
+}
+
+async function published(fetch: () => Promise<PublishedSkill>): Promise<PublishedSkill> {
+  try {
+    return await fetch();
+  } catch (error) {
+    throw new Error(`Could not read the skill from GitHub: ${error instanceof Error ? error.message : String(error)}`);
+  }
 }
 
 function shortPath(path: string): string {
   return path.startsWith(homedir()) ? `~${path.slice(homedir().length)}` : path;
 }
 
-async function statesOf(agents: readonly SkillAgent[], bundled: BundledSkill) {
-  return Promise.all(agents.map(async (agent) => ({ agent, state: await skillState(skillTarget(agent, bundled)) })));
+async function statusesOf(agents: readonly SkillAgent[], sha: string | undefined) {
+  return Promise.all(agents.map(async (agent) => ({ agent, status: await skillStatus(skillPath(agent), sha) })));
 }
 
-function installedHere(agent: SkillAgent): boolean {
+function foundHere(agent: SkillAgent): boolean {
   return existsSync(agent.home);
-}
-
-function named(agents: readonly SkillAgent[], id: AgentId | undefined): readonly SkillAgent[] {
-  return id ? agents.filter((agent) => agent.id === id) : agents;
 }
 
 async function pick(message: string, choices: { agent: SkillAgent; hint: string; selected: boolean }[]) {
@@ -68,60 +71,58 @@ function finish(lines: readonly string[], interactive: boolean): void {
   else process.stdout.write(`${lines.join("\n")}\n`);
 }
 
+function installHint(agent: SkillAgent, status: SkillStatus): string {
+  if (status === "current") return "installed, up to date";
+  if (status === "outdated") return "installed, out of date";
+  return foundHere(agent) ? shortPath(skillPath(agent)) : "not found on this machine";
+}
+
 // Installs for the picked agents. An agent with an out-of-date copy gets it replaced, and one with a current copy is
 // left alone.
 export async function runSkillInstall(options: SkillCommandOptions = {}): Promise<void> {
-  const { agents, bundled, interactive } = resolve(options);
-  const states = await statesOf(named(agents, options.agent), bundled);
-  const hint = (agent: SkillAgent, state: SkillState) =>
-    state.status === "missing"
-      ? shortPath(skillTarget(agent, bundled).path)
-      : `installed, ${state.status === "current" ? "up to date" : "out of date"}`;
-  // Without a picker, the agents found on this machine, or the one named.
-  const found = states.filter(({ agent }) => options.agent || installedHere(agent));
+  const { agents, fetch, interactive } = resolve(options);
+  const skill = await published(fetch);
+  const statuses = await statusesOf(agents, skill.sha);
   const chosen = interactive
     ? await pick(
         "Install the skill for which agents?",
-        states.map(({ agent, state }) => ({
+        statuses.map(({ agent, status }) => ({
           agent,
-          hint: installedHere(agent) || state.status !== "missing" ? hint(agent, state) : "not found on this machine",
-          selected: installedHere(agent) && state.status !== "current",
+          hint: installHint(agent, status),
+          selected: foundHere(agent) && status !== "current",
         })),
       )
-    : found.map(({ agent }) => agent.id);
+    : // Without a picker, the agents found on this machine, or the one named.
+      statuses.filter(({ agent }) => options.agent || foundHere(agent)).map(({ agent }) => agent.id);
   if (!interactive && chosen.length === 0) {
-    throw new Error(`No coding agent found. Name one with --agent: ${agents.map((agent) => agent.id).join(", ")}.`);
+    throw new Error(`No coding agent found. Name one with --agent: ${AGENTS.map((agent) => agent.id).join(", ")}.`);
   }
   const lines: string[] = [];
-  for (const { agent, state } of states.filter(({ agent }) => chosen.includes(agent.id))) {
-    const target = skillTarget(agent, bundled);
-    if (state.status === "current") {
+  for (const { agent, status } of statuses.filter(({ agent }) => chosen.includes(agent.id))) {
+    if (status === "current") {
       lines.push(`${agent.name}: already up to date.`);
       continue;
     }
-    await writeSkill(target);
-    lines.push(`${agent.name}: ${state.status === "missing" ? "installed at" : "updated at"} ${shortPath(target.path)}.`);
+    await writeSkill(skillPath(agent), skill);
+    lines.push(`${agent.name}: ${status === "missing" ? "installed at" : "updated at"} ${shortPath(skillPath(agent))}.`);
   }
   finish(lines.length > 0 ? lines : ["Nothing installed."], interactive);
 }
 
-// Replaces every installed copy that differs from this binary's skill. There is nothing to choose.
+// Replaces every installed copy that differs from the published skill. There is nothing to choose.
 export async function runSkillUpdate(options: SkillCommandOptions = {}): Promise<void> {
-  const { agents, bundled } = resolve(options);
-  const installed = (await statesOf(named(agents, options.agent), bundled)).filter(
-    ({ state }) => state.status !== "missing",
-  );
+  const { agents, fetch } = resolve(options);
+  const skill = await published(fetch);
+  const installed = (await statusesOf(agents, skill.sha)).filter(({ status }) => status !== "missing");
   if (installed.length === 0) throw new Error("The agent skill is not installed. Run clueless skill install.");
   const lines: string[] = [];
-  for (const { agent, state } of installed) {
-    const target = skillTarget(agent, bundled);
-    if (await matchesBundled(target)) {
+  for (const { agent, status } of installed) {
+    if (status === "current") {
       lines.push(`${agent.name}: already up to date.`);
       continue;
     }
-    await writeSkill(target);
-    const from = state.status !== "missing" && state.version ? state.version : "an unknown version";
-    lines.push(`${agent.name}: updated from ${from} to ${bundled.version}.`);
+    await writeSkill(skillPath(agent), skill);
+    lines.push(`${agent.name}: updated.`);
   }
   finish(lines, false);
 }
@@ -129,10 +130,8 @@ export async function runSkillUpdate(options: SkillCommandOptions = {}): Promise
 // Removing is the destructive choice, so the picker starts with nothing selected, and without a terminal the agent
 // must be named.
 export async function runSkillRemove(options: SkillCommandOptions = {}): Promise<void> {
-  const { agents, bundled, interactive } = resolve(options);
-  const installed = (await statesOf(named(agents, options.agent), bundled)).filter(
-    ({ state }) => state.status !== "missing",
-  );
+  const { agents, interactive } = resolve(options);
+  const installed = (await statusesOf(agents, undefined)).filter(({ status }) => status !== "missing");
   if (installed.length === 0) {
     finish(["The agent skill is not installed."], false);
     return;
@@ -141,29 +140,27 @@ export async function runSkillRemove(options: SkillCommandOptions = {}): Promise
   const chosen = interactive
     ? await pick(
         "Remove the skill from which agents?",
-        installed.map(({ agent }) => ({ agent, hint: shortPath(skillTarget(agent, bundled).path), selected: false })),
+        installed.map(({ agent }) => ({ agent, hint: shortPath(skillPath(agent)), selected: false })),
       )
     : installed.map(({ agent }) => agent.id);
   const lines: string[] = [];
   for (const { agent } of installed.filter(({ agent }) => chosen.includes(agent.id))) {
-    const target = skillTarget(agent, bundled);
-    await deleteSkill(target);
-    lines.push(`${agent.name}: removed ${shortPath(target.path)}.`);
+    await deleteSkill(skillPath(agent));
+    lines.push(`${agent.name}: removed ${shortPath(skillPath(agent))}.`);
   }
   finish(lines.length > 0 ? lines : ["Nothing removed."], interactive);
 }
 
-// --json is read by clueless upgrade, which asks the new binary about the skill it carries.
-export async function runSkillStatus(options: SkillCommandOptions & { json?: boolean } = {}): Promise<void> {
-  const { agents, bundled } = resolve(options);
-  const states = await agentSkillStates(named(agents, options.agent), bundled);
-  if (options.json) {
-    process.stdout.write(`${JSON.stringify(states)}\n`);
-    return;
-  }
-  const lines = states.map(skillStatusLine);
+// Without GitHub, installed copies show as unchecked instead of failing the command.
+export async function runSkillStatus(options: SkillCommandOptions = {}): Promise<void> {
+  const { agents, fetch } = resolve(options);
+  const sha = await fetch().then(
+    (skill) => skill.sha,
+    () => undefined,
+  );
+  const lines = (await agentSkillStates(sha, agents)).map(skillStatusLine);
   finish(
-    lines.length > 0 ? lines : [`No coding agent found. Supported: ${agents.map((agent) => agent.name).join(", ")}.`],
+    lines.length > 0 ? lines : [`No coding agent found. Supported: ${AGENTS.map((agent) => agent.name).join(", ")}.`],
     false,
   );
 }

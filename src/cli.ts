@@ -16,9 +16,10 @@ import { confirm, isCancel, multiselect } from "@clack/prompts";
 import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
 import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
-import { AGENTS, agentSkillStates, type AgentId } from "./skill.ts";
+import { runGh } from "./gh.ts";
+import { AGENTS, agentSkillStates, fetchSkill, type AgentId } from "./skill.ts";
 import { runSkillInstall, runSkillRemove, runSkillStatus, runSkillUpdate } from "./skill-command.ts";
-import { skillStateOf, upgrade } from "./upgrade.ts";
+import { upgrade } from "./upgrade.ts";
 import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
 import { checkForUpdates } from "./update-check.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
@@ -54,6 +55,8 @@ const INTERRUPTED_EXIT_CODE = 130;
 const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
 const MODEL_NAMES: Record<string, string> = { opus: OPUS_MODEL, sonnet: SONNET_MODEL, haiku: HAIKU_MODEL };
 const EFFORT_LEVELS: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
+// A nudge is never worth a long wait after the upgrade is done.
+const SKILL_CHECK_TIMEOUT_MS = 3000;
 
 export type ReviewOptions = {
   currentBranch: string;
@@ -204,12 +207,12 @@ export function createProgram(
   const agentOption = () => new Option("--agent <agent>", `act on one agent: ${AGENTS.map((agent) => agent.id).join(", ")}`).argParser(parseAgent);
   skill
     .command("install")
-    .description("Install the skill that matches this Clueless. In a terminal, pick the agents.")
+    .description("Install the skill published on GitHub. In a terminal, pick the agents.")
     .addOption(agentOption())
     .action((flags: { agent?: AgentId }) => runSkillInstall(flags));
   skill
     .command("update")
-    .description("Replace every installed copy with the skill that matches this Clueless. Edits to it are lost.")
+    .description("Replace every out-of-date copy with the skill published on GitHub.")
     .addOption(agentOption())
     .action((flags: { agent?: AgentId }) => runSkillUpdate(flags));
   skill
@@ -221,8 +224,7 @@ export function createProgram(
     .command("status")
     .description("Say, for each agent, whether the skill is installed and up to date.")
     .addOption(agentOption())
-    .option("--json", "print the states as JSON")
-    .action((flags: { agent?: AgentId; json?: boolean }) => runSkillStatus(flags));
+    .action((flags: { agent?: AgentId }) => runSkillStatus(flags));
 
   return program;
 }
@@ -237,13 +239,17 @@ export async function runUpgrade(): Promise<void> {
   // From source, process.execPath is Bun itself.
   if (!BUILD_INFO) throw new Error("This Clueless runs from source. Pull the repository to update it.");
   const result = await upgrade({ current: packageJson.version, binaryPath: process.execPath });
-  if (result.status === "latest") {
-    process.stdout.write(`Clueless ${result.version} is the latest release.\n`);
-    writeNudge(skillNudge(await agentSkillStates(), true));
-    return;
-  }
-  process.stdout.write(`Upgraded Clueless ${result.from} to ${result.to}.\n`);
-  writeNudge(skillNudge(await skillStateOf(process.execPath), true));
+  process.stdout.write(
+    result.status === "latest"
+      ? `Clueless ${result.version} is the latest release.\n`
+      : `Upgraded Clueless ${result.from} to ${result.to}.\n`,
+  );
+  // The skill is published separately from releases, so it can be out of date either way.
+  const publishedSha = await fetchSkill(runGh, SKILL_CHECK_TIMEOUT_MS).then(
+    (skill) => skill.sha,
+    () => undefined,
+  );
+  writeNudge(skillNudge(await agentSkillStates(publishedSha), true));
 }
 
 export type FeedbackOptions = { runs: string[]; dryRun: boolean; yes: boolean };

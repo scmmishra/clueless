@@ -1,10 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { chmod } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GhRunner } from "../src/gh.ts";
-import { RELEASE_ASSET, skillStateOf, upgrade, type UpgradeTarget } from "../src/upgrade.ts";
+import { RELEASE_ASSET, upgrade, type UpgradeTarget } from "../src/upgrade.ts";
 
 let folder: string;
 let target: UpgradeTarget;
@@ -52,17 +51,5 @@ describe("upgrade", () => {
     await expect(upgrade(target, gh)).rejects.toThrow("reports version 0.2.2, not 0.2.4");
     expect(await Bun.file(target.binaryPath).text()).toBe("old binary");
     expect(readdirSync(folder)).toEqual(["clueless"]);
-  });
-});
-
-describe("skillStateOf", () => {
-  test("asks the given binary about the skill it carries", async () => {
-    await Bun.write(target.binaryPath, `#!/bin/sh\necho '[{"agent":"codex","status":"outdated","version":"0.2.3"}]'\n`);
-    await chmod(target.binaryPath, 0o755);
-    expect(await skillStateOf(target.binaryPath)).toEqual([{ agent: "codex", status: "outdated", version: "0.2.3" }]);
-  });
-
-  test("reports nothing when the binary cannot answer", async () => {
-    expect(await skillStateOf(join(folder, "missing"))).toBeUndefined();
   });
 });

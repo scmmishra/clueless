@@ -25,7 +25,9 @@ function source(overrides: Partial<UpdateCheckSource> = {}): UpdateCheckSource {
       releaseCalls += 1;
       return "v0.2.5";
     },
-    skills: async (): Promise<AgentSkillState[]> => [{ agent: "claude", status: "current", version: "0.2.4" }],
+    skillSha: async () => "abc",
+    // Reports the SHA it was given, so a test can see which one reached it.
+    skills: async (sha): Promise<AgentSkillState[]> => [{ agent: "claude", status: sha === "abc" ? "current" : "unchecked" }],
     ...overrides,
   };
 }
@@ -40,7 +42,7 @@ describe("checkForUpdates", () => {
 
   test("reports nothing new on the latest release", async () => {
     expect(await checkForUpdates(source({ current: "0.2.5" }))).toEqual({
-      skills: [{ agent: "claude", status: "current", version: "0.2.4" }],
+      skills: [{ agent: "claude", status: "current" }],
     });
   });
 
@@ -52,9 +54,26 @@ describe("checkForUpdates", () => {
     expect(releaseCalls).toBe(2);
   });
 
-  test("skips the release when running from source", async () => {
-    expect((await checkForUpdates(source({ checkRelease: false }))).newer).toBeUndefined();
+  test("skips GitHub when running from source", async () => {
+    expect(await checkForUpdates(source({ checkRelease: false }))).toEqual({
+      skills: [{ agent: "claude", status: "unchecked" }],
+    });
     expect(releaseCalls).toBe(0);
+  });
+
+  test("caches the skill SHA with the release", async () => {
+    let shaCalls = 0;
+    const counting = (now: number) =>
+      source({
+        now: () => now,
+        skillSha: async () => {
+          shaCalls += 1;
+          return "abc";
+        },
+      });
+    await checkForUpdates(counting(1_000_000_000));
+    expect((await checkForUpdates(counting(1_000_000_000 + 60 * 60 * 1000))).skills[0]?.status).toBe("current");
+    expect(shaCalls).toBe(1);
   });
 
   test("bounds the lookup with a timeout", async () => {
@@ -89,6 +108,9 @@ describe("checkForUpdates", () => {
   test("a failed check reports nothing instead of throwing", async () => {
     const failing = source({
       gh: async () => {
+        throw new Error("offline");
+      },
+      skillSha: async () => {
         throw new Error("offline");
       },
       skills: async () => {

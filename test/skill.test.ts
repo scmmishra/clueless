@@ -2,73 +2,72 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import type { GhRunner } from "../src/gh.ts";
 import {
   agentSkillStates,
+  blobSha,
   deleteSkill,
+  fetchSkill,
   skillAdvice,
-  skillState,
+  skillPath,
+  skillStatus,
   skillStatusLine,
-  skillTarget,
   writeSkill,
-  type BundledSkill,
+  type PublishedSkill,
   type SkillAgent,
-  type SkillTarget,
 } from "../src/skill.ts";
 
 let folder: string;
 let claude: SkillAgent;
 let codex: SkillAgent;
-const bundled: BundledSkill = { text: "# Clueless\n\nNew text.\n", version: "0.2.5" };
-let target: SkillTarget;
+const skill: PublishedSkill = { text: "# Clueless\n\nNew text.\n", sha: blobSha("# Clueless\n\nNew text.\n") };
 
 beforeEach(() => {
   folder = mkdtempSync(join(tmpdir(), "clueless-skill-test-"));
   claude = { id: "claude", name: "Claude Code", home: join(folder, ".claude") };
   codex = { id: "codex", name: "Codex", home: join(folder, ".codex") };
-  target = skillTarget(claude, bundled);
 });
 
 afterEach(() => rmSync(folder, { recursive: true, force: true }));
 
-describe("skill state", () => {
-  test("a written copy is stamped and reads as current", async () => {
-    expect(await skillState(target)).toEqual({ status: "missing" });
-    await writeSkill(target);
-    expect(target.path).toBe(join(folder, ".claude", "skills", "clueless", "SKILL.md"));
-    expect(await Bun.file(target.path).text()).toBe("# Clueless\n\nNew text.\n\n<!-- clueless 0.2.5 -->\n");
-    expect(await skillState(target)).toEqual({ status: "current", version: "0.2.5" });
+describe("published skill", () => {
+  test("blobSha matches git hash-object", () => {
+    expect(blobSha("hello\n")).toBe("ce013625030ba8dba906f756967f9e9ca394464a");
   });
 
-  test("an older copy with other text is outdated", async () => {
-    await writeSkill({ ...target, text: "# Clueless\n\nOld text.\n", version: "0.2.4" });
-    expect(await skillState(target)).toEqual({ status: "outdated", version: "0.2.4" });
+  test("fetchSkill reads the file and its SHA from main", async () => {
+    let call: readonly string[] = [];
+    const gh: GhRunner = async (args) => {
+      call = args;
+      return JSON.stringify({ sha: "abc", content: Buffer.from("# Skill\n").toString("base64") });
+    };
+    expect(await fetchSkill(gh)).toEqual({ text: "# Skill\n", sha: "abc" });
+    expect(call[1]).toBe("repos/scmmishra/clueless/contents/skills/clueless/SKILL.md?ref=main");
+  });
+});
+
+describe("skill status", () => {
+  test("a written copy is current, and a different one is outdated", async () => {
+    const path = skillPath(claude);
+    expect(await skillStatus(path, skill.sha)).toBe("missing");
+    await writeSkill(path, skill);
+    expect(await Bun.file(path).text()).toBe(skill.text);
+    expect(await skillStatus(path, skill.sha)).toBe("current");
+    expect(await skillStatus(path, blobSha("# Clueless\n\nNewer text.\n"))).toBe("outdated");
   });
 
-  test("an older copy with the same text is current", async () => {
-    await writeSkill({ ...target, version: "0.2.4" });
-    expect(await skillState(target)).toEqual({ status: "current", version: "0.2.4" });
-  });
-
-  test("a copy without a stamp, from the old install command, is outdated when its text differs", async () => {
-    await Bun.write(target.path, "# Clueless\n\nOld text.\n");
-    expect(await skillState(target)).toEqual({ status: "outdated" });
-    await Bun.write(target.path, bundled.text);
-    expect(await skillState(target)).toEqual({ status: "current" });
-  });
-
-  test("a copy the user edited after this version installed it is current", async () => {
-    await writeSkill(target);
-    await Bun.write(target.path, (await Bun.file(target.path).text()).replace("New text.", "My text."));
-    expect(await skillState(target)).toMatchObject({ status: "current" });
+  test("an installed copy is unchecked without the published SHA", async () => {
+    await writeSkill(skillPath(claude), skill);
+    expect(await skillStatus(skillPath(claude), undefined)).toBe("unchecked");
   });
 
   test("lists agents found on this machine, and agents that have the skill", async () => {
-    expect(await agentSkillStates([claude, codex], bundled)).toEqual([]);
+    expect(await agentSkillStates(skill.sha, [claude, codex])).toEqual([]);
     mkdirSync(codex.home);
-    expect(await agentSkillStates([claude, codex], bundled)).toEqual([{ agent: "codex", status: "missing" }]);
-    await writeSkill(target);
-    expect(await agentSkillStates([claude, codex], bundled)).toEqual([
-      { agent: "claude", status: "current", version: "0.2.5" },
+    expect(await agentSkillStates(skill.sha, [claude, codex])).toEqual([{ agent: "codex", status: "missing" }]);
+    await writeSkill(skillPath(claude), skill);
+    expect(await agentSkillStates(skill.sha, [claude, codex])).toEqual([
+      { agent: "claude", status: "current" },
       { agent: "codex", status: "missing" },
     ]);
   });
@@ -76,18 +75,18 @@ describe("skill state", () => {
 
 describe("deleteSkill", () => {
   test("deletes the skill and its empty folder", async () => {
-    await writeSkill(target);
-    await deleteSkill(target);
-    expect(existsSync(dirname(target.path))).toBe(false);
-    await deleteSkill(target);
+    await writeSkill(skillPath(claude), skill);
+    await deleteSkill(skillPath(claude));
+    expect(existsSync(dirname(skillPath(claude)))).toBe(false);
+    await deleteSkill(skillPath(claude));
   });
 
   test("keeps a folder that holds other files", async () => {
-    await writeSkill(target);
-    await Bun.write(join(dirname(target.path), "notes.md"), "mine");
-    await deleteSkill(target);
-    expect(existsSync(target.path)).toBe(false);
-    expect(existsSync(join(dirname(target.path), "notes.md"))).toBe(true);
+    await writeSkill(skillPath(claude), skill);
+    await Bun.write(join(dirname(skillPath(claude)), "notes.md"), "mine");
+    await deleteSkill(skillPath(claude));
+    expect(existsSync(skillPath(claude))).toBe(false);
+    expect(existsSync(join(dirname(skillPath(claude)), "notes.md"))).toBe(true);
   });
 });
 
@@ -100,14 +99,12 @@ describe("skill wording", () => {
   });
 
   test("prints one status line per agent", () => {
-    expect(skillStatusLine({ agent: "claude", status: "current", version: "0.2.5" })).toBe(
-      "Claude Code  up to date · installed by Clueless 0.2.5",
-    );
+    expect(skillStatusLine({ agent: "claude", status: "current" })).toBe("Claude Code  up to date");
     expect(skillStatusLine({ agent: "codex", status: "outdated" })).toBe(
-      "Codex        out of date · installed by an unknown version · run clueless skill update",
+      "Codex        out of date · run clueless skill update",
     );
-    expect(skillStatusLine({ agent: "codex", status: "missing" })).toBe(
-      "Codex        not installed · run clueless skill install",
+    expect(skillStatusLine({ agent: "codex", status: "unchecked" })).toBe(
+      "Codex        installed, could not check for updates",
     );
   });
 });
