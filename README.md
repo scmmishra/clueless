@@ -14,7 +14,9 @@ gh api repos/scmmishra/clueless/contents/install.sh -H "Accept: application/vnd.
 
 It installs to `~/.local/bin` unless you set `CLUELESS_INSTALL_DIR`.
 
-To update, run `clueless upgrade`. It replaces the binary with the latest release, and updates the agent skill if you installed it. On 0.2.3 and earlier, run the install command again.
+To update, run `clueless upgrade`. It replaces the binary with the latest release. On 0.2.3 and earlier, run the install command again.
+
+Clueless tells you when to update. After a review, it says when a newer release exists or the agent skill is out of date. It reads the latest release from GitHub at most once a day. After an upgrade, it says when the skill needs installing or updating.
 
 To let Claude Code run Clueless for you, install the agent skill. It tells the agent to ask before it runs a review, to check the findings, and to label them:
 
