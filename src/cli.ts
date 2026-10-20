@@ -17,7 +17,8 @@ import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
 import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
 import { installSkill, removeSkill, SKILL_PATH, skillState, updateSkill } from "./skill.ts";
-import { upgrade } from "./upgrade.ts";
+import { skillStateOf, upgrade } from "./upgrade.ts";
+import { skillNudge, writeNudge } from "./nudge.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
 import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
@@ -192,7 +193,7 @@ export function createProgram(
 
   program
     .command("upgrade")
-    .description("Install the latest release over this binary, and refresh the agent skill if it is installed.")
+    .description("Install the latest release over this binary.")
     .action(() => onUpgrade());
 
   const skill = program
@@ -204,7 +205,12 @@ export function createProgram(
     .description("Replace the installed skill with the one that matches this Clueless. Edits to it are lost.")
     .action(() => print(updateSkill()));
   skill.command("remove").description("Remove the skill.").action(() => print(removeSkill()));
-  skill.command("status").description("Say whether the skill is installed and up to date.").action(() => print(skillStatus()));
+  skill
+    .command("status")
+    .description("Say whether the skill is installed and up to date.")
+    // --json is read by clueless upgrade, which asks the new binary about the skill it carries.
+    .option("--json", "print the state as JSON")
+    .action((flags: { json?: boolean }) => print(skillStatus(flags.json ?? false)));
 
   return program;
 }
@@ -213,8 +219,9 @@ async function print(message: Promise<string>): Promise<void> {
   process.stdout.write(`${await message}\n`);
 }
 
-async function skillStatus(): Promise<string> {
+async function skillStatus(json: boolean): Promise<string> {
   const state = await skillState();
+  if (json) return JSON.stringify(state);
   if (state.status === "missing") return "The agent skill is not installed. Run clueless skill install to add it.";
   const from = state.version ? `Clueless ${state.version}` : "an unknown version";
   if (state.status === "outdated") return `The agent skill is out of date. It is from ${from}. Run clueless skill update.`;
@@ -224,13 +231,14 @@ async function skillStatus(): Promise<string> {
 export async function runUpgrade(): Promise<void> {
   // From source, process.execPath is Bun itself.
   if (!BUILD_INFO) throw new Error("This Clueless runs from source. Pull the repository to update it.");
-  const result = await upgrade({ current: packageJson.version, binaryPath: process.execPath, skillPath: SKILL_PATH });
+  const result = await upgrade({ current: packageJson.version, binaryPath: process.execPath });
   if (result.status === "latest") {
     process.stdout.write(`Clueless ${result.version} is the latest release.\n`);
+    writeNudge(skillNudge(await skillState()));
     return;
   }
   process.stdout.write(`Upgraded Clueless ${result.from} to ${result.to}.\n`);
-  if (result.skill) process.stdout.write(`Updated the agent skill at ${SKILL_PATH}.\n`);
+  writeNudge(skillNudge(await skillStateOf(process.execPath)));
 }
 
 export type FeedbackOptions = { runs: string[]; dryRun: boolean; yes: boolean };

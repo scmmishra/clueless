@@ -1,7 +1,7 @@
-import { existsSync } from "node:fs";
 import { chmod, mkdtemp, rename, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { runGh, type GhRunner } from "./gh.ts";
+import type { SkillState } from "./skill.ts";
 
 export const RELEASE_REPO = "scmmishra/clueless";
 // The asset name scripts/build.ts produces and install.sh downloads.
@@ -11,13 +11,11 @@ export type UpgradeTarget = {
   current: string;
   // The binary to replace.
   binaryPath: string;
-  // The agent skill to refresh, if it is installed.
-  skillPath: string;
 };
 
 export type UpgradeResult =
   | { status: "latest"; version: string }
-  | { status: "upgraded"; from: string; to: string; skill: boolean };
+  | { status: "upgraded"; from: string; to: string };
 
 export async function latestVersion(gh: GhRunner = runGh): Promise<string> {
   const tag = await gh(["release", "view", "-R", RELEASE_REPO, "--json", "tagName", "--jq", ".tagName"]);
@@ -42,16 +40,18 @@ export async function upgrade(target: UpgradeTarget, gh: GhRunner = runGh): Prom
     await rm(folder, { recursive: true, force: true });
   }
 
-  // The skill describes the commands, so it follows the binary. Only a skill the user installed is refreshed.
-  const skill = existsSync(target.skillPath);
-  if (skill) {
-    const text = await gh([
-      "api", `repos/${RELEASE_REPO}/contents/skills/clueless/SKILL.md?ref=v${latest}`,
-      "-H", "Accept: application/vnd.github.raw",
-    ]);
-    await Bun.write(target.skillPath, `${text}\n`);
+  return { status: "upgraded", from: target.current, to: latest };
+}
+
+// The skill state as the new binary sees it. This process is the old binary, and it carries the old skill.
+export async function skillStateOf(binaryPath: string): Promise<SkillState | undefined> {
+  try {
+    const child = Bun.spawn([binaryPath, "skill", "status", "--json"], { stdout: "pipe", stderr: "ignore" });
+    const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    return exitCode === 0 ? (JSON.parse(stdout) as SkillState) : undefined;
+  } catch {
+    return undefined;
   }
-  return { status: "upgraded", from: target.current, to: latest, skill };
 }
 
 async function binaryVersion(path: string): Promise<string> {
