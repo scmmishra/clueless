@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { SkillState } from "../src/skill.ts";
+import type { AgentSkillState } from "../src/skill.ts";
 import { checkForUpdates, type UpdateCheckSource } from "../src/update-check.ts";
 
 let folder: string;
@@ -25,22 +25,22 @@ function source(overrides: Partial<UpdateCheckSource> = {}): UpdateCheckSource {
       releaseCalls += 1;
       return "v0.2.5";
     },
-    skill: async (): Promise<SkillState> => ({ status: "current", version: "0.2.4" }),
+    skills: async (): Promise<AgentSkillState[]> => [{ agent: "claude", status: "current", version: "0.2.4" }],
     ...overrides,
   };
 }
 
 describe("checkForUpdates", () => {
   test("reports a newer release and the skill state", async () => {
-    expect(await checkForUpdates(source({ skill: async () => ({ status: "outdated" }) }))).toEqual({
+    expect(await checkForUpdates(source({ skills: async () => [{ agent: "codex", status: "outdated" }] }))).toEqual({
       newer: "0.2.5",
-      skill: { status: "outdated" },
+      skills: [{ agent: "codex", status: "outdated" }],
     });
   });
 
   test("reports nothing new on the latest release", async () => {
     expect(await checkForUpdates(source({ current: "0.2.5" }))).toEqual({
-      skill: { status: "current", version: "0.2.4" },
+      skills: [{ agent: "claude", status: "current", version: "0.2.4" }],
     });
   });
 
@@ -91,10 +91,10 @@ describe("checkForUpdates", () => {
       gh: async () => {
         throw new Error("offline");
       },
-      skill: async () => {
+      skills: async () => {
         throw new Error("unreadable");
       },
     });
-    expect(await checkForUpdates(failing)).toEqual({ skill: { status: "missing" } });
+    expect(await checkForUpdates(failing)).toEqual({ skills: [] });
   });
 });

@@ -16,7 +16,8 @@ import { confirm, isCancel, multiselect } from "@clack/prompts";
 import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
 import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
-import { describeSkill, installSkill, removeSkill, SKILL_PATH, skillState, updateSkill } from "./skill.ts";
+import { AGENTS, agentSkillStates, type AgentId } from "./skill.ts";
+import { runSkillInstall, runSkillRemove, runSkillStatus, runSkillUpdate } from "./skill-command.ts";
 import { skillStateOf, upgrade } from "./upgrade.ts";
 import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
 import { checkForUpdates } from "./update-check.ts";
@@ -199,32 +200,37 @@ export function createProgram(
 
   const skill = program
     .command("skill")
-    .description(`Manage the agent skill that lets Claude Code run Clueless, at ${SKILL_PATH}.`);
-  skill.command("install").description("Install the skill that matches this Clueless.").action(() => print(installSkill()));
+    .description("Manage the agent skill that lets a coding agent, such as Claude Code or Codex, run Clueless.");
+  const agentOption = () => new Option("--agent <agent>", `act on one agent: ${AGENTS.map((agent) => agent.id).join(", ")}`).argParser(parseAgent);
+  skill
+    .command("install")
+    .description("Install the skill that matches this Clueless. In a terminal, pick the agents.")
+    .addOption(agentOption())
+    .action((flags: { agent?: AgentId }) => runSkillInstall(flags));
   skill
     .command("update")
-    .description("Replace the installed skill with the one that matches this Clueless. Edits to it are lost.")
-    .action(() => print(updateSkill()));
-  skill.command("remove").description("Remove the skill.").action(() => print(removeSkill()));
+    .description("Replace every installed copy with the skill that matches this Clueless. Edits to it are lost.")
+    .addOption(agentOption())
+    .action((flags: { agent?: AgentId }) => runSkillUpdate(flags));
+  skill
+    .command("remove")
+    .description("Remove the skill. In a terminal, pick the agents.")
+    .addOption(agentOption())
+    .action((flags: { agent?: AgentId }) => runSkillRemove(flags));
   skill
     .command("status")
-    .description("Say whether the skill is installed and up to date.")
-    // --json is read by clueless upgrade, which asks the new binary about the skill it carries.
-    .option("--json", "print the state as JSON")
-    .action((flags: { json?: boolean }) => print(skillStatus(flags.json ?? false)));
+    .description("Say, for each agent, whether the skill is installed and up to date.")
+    .addOption(agentOption())
+    .option("--json", "print the states as JSON")
+    .action((flags: { agent?: AgentId; json?: boolean }) => runSkillStatus(flags));
 
   return program;
 }
 
-async function print(message: Promise<string>): Promise<void> {
-  process.stdout.write(`${await message}\n`);
-}
-
-async function skillStatus(json: boolean): Promise<string> {
-  const state = await skillState();
-  if (json) return JSON.stringify(state);
-  if (state.status === "missing") return describeSkill(state);
-  return `${describeSkill(state)}\nInstalled by ${state.version ? `Clueless ${state.version}` : "an unknown version"}.`;
+function parseAgent(value: string): AgentId {
+  const agent = AGENTS.find((candidate) => candidate.id === value);
+  if (!agent) throw new InvalidArgumentError(`Choose from ${AGENTS.map((candidate) => candidate.id).join(", ")}.`);
+  return agent.id;
 }
 
 export async function runUpgrade(): Promise<void> {
@@ -233,7 +239,7 @@ export async function runUpgrade(): Promise<void> {
   const result = await upgrade({ current: packageJson.version, binaryPath: process.execPath });
   if (result.status === "latest") {
     process.stdout.write(`Clueless ${result.version} is the latest release.\n`);
-    writeNudge(skillNudge(await skillState(), true));
+    writeNudge(skillNudge(await agentSkillStates(), true));
     return;
   }
   process.stdout.write(`Upgraded Clueless ${result.from} to ${result.to}.\n`);

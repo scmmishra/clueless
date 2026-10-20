@@ -5,7 +5,7 @@ import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
 import { runGh, type GhRunner } from "./gh.ts";
 import { latestVersion } from "./release.ts";
-import { skillState, type SkillState } from "./skill.ts";
+import { agentSkillStates, type AgentSkillState } from "./skill.ts";
 
 const CACHE_PATH = join(homedir(), ".clueless", "update-check.json");
 // The latest release is read from GitHub at most once a day, including after a failed attempt.
@@ -17,7 +17,7 @@ const LOOKUP_TIMEOUT_MS = 3000;
 export type UpdateStatus = {
   // Set when a release newer than this Clueless exists.
   newer?: string;
-  skill: SkillState;
+  skills: AgentSkillState[];
 };
 
 export type UpdateCheckSource = {
@@ -27,7 +27,7 @@ export type UpdateCheckSource = {
   cachePath: string;
   now: () => number;
   gh: GhRunner;
-  skill: () => Promise<SkillState>;
+  skills: () => Promise<AgentSkillState[]>;
 };
 
 const DEFAULT_SOURCE: UpdateCheckSource = {
@@ -36,7 +36,7 @@ const DEFAULT_SOURCE: UpdateCheckSource = {
   cachePath: CACHE_PATH,
   now: Date.now,
   gh: runGh,
-  skill: () => skillState(),
+  skills: () => agentSkillStates(),
 };
 
 // latest is absent when no lookup has succeeded yet.
@@ -45,12 +45,12 @@ type Cache = { checkedAt: number; latest?: string };
 // Start it early and await it later, so the network call overlaps other work. It never rejects: a failed check
 // reports nothing, because an update notice is never worth failing a command for.
 export async function checkForUpdates(source: UpdateCheckSource = DEFAULT_SOURCE): Promise<UpdateStatus> {
-  const [latest, skill] = await Promise.all([
+  const [latest, skills] = await Promise.all([
     source.checkRelease ? latestRelease(source).catch(() => undefined) : undefined,
-    source.skill().catch((): SkillState => ({ status: "missing" })),
+    source.skills().catch((): AgentSkillState[] => []),
   ]);
   const newer = latest && Bun.semver.order(latest, source.current) > 0 ? latest : undefined;
-  return { ...(newer ? { newer } : {}), skill };
+  return { ...(newer ? { newer } : {}), skills };
 }
 
 // A failed lookup is recorded too, keeping the last known release, so a bad network costs one lookup a day.

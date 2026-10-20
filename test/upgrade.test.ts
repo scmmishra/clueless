@@ -57,9 +57,9 @@ describe("upgrade", () => {
 
 describe("skillStateOf", () => {
   test("asks the given binary about the skill it carries", async () => {
-    await Bun.write(target.binaryPath, `#!/bin/sh\necho '{"status":"outdated","version":"0.2.3"}'\n`);
+    await Bun.write(target.binaryPath, `#!/bin/sh\necho '[{"agent":"codex","status":"outdated","version":"0.2.3"}]'\n`);
     await chmod(target.binaryPath, 0o755);
-    expect(await skillStateOf(target.binaryPath)).toEqual({ status: "outdated", version: "0.2.3" });
+    expect(await skillStateOf(target.binaryPath)).toEqual([{ agent: "codex", status: "outdated", version: "0.2.3" }]);
   });
 
   test("reports nothing when the binary cannot answer", async () => {
