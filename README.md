@@ -55,7 +55,7 @@ clueless review my-branch -o review.md
 - `--reasoning high` sets the specialists' effort: `low`, `medium`, `high`, `xhigh` or `max`. The default is `medium`.
 - `--only contracts,reuse` runs only those reviewers. It also takes a layer: `approach`, `generalists` or `specialists`. Use it to test part of the panel without paying for a full review.
 - A run reuses the intent brief of an earlier run on the same commit and PR description. `--fresh-intent` infers it again.
-- A full review costs a few dollars and takes a few minutes.
+- A full review uses from a few hundred thousand tokens on a small change to over a million on a large branch, and takes a few minutes.
 
 Every run is recorded in `~/.clueless/history.sqlite`.
 
