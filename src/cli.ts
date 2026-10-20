@@ -13,7 +13,10 @@ import {
   type SessionStats,
 } from "./agent.ts";
 import { confirm, isCancel, multiselect } from "@clack/prompts";
+import packageJson from "../package.json" with { type: "json" };
+import { BUILD_INFO } from "./build-info.ts";
 import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
+import { SKILL_PATH, upgrade } from "./upgrade.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
 import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
@@ -106,10 +109,12 @@ export function createProgram(
   onReview: ReviewHandler = runReview,
   onLabel: (options: LabelOptions) => void = runLabel,
   onFeedback: (options: FeedbackOptions) => Promise<void> = runFeedback,
+  onUpgrade: () => Promise<void> = runUpgrade,
 ): Command {
   const program = new Command()
     .name("clueless")
-    .description("Question whether a branch takes the right approach.");
+    .description("Question whether a branch takes the right approach.")
+    .version(packageJson.version);
 
   program
     .command("review")
@@ -184,7 +189,24 @@ export function createProgram(
       onFeedback({ runs, dryRun: flags.dryRun ?? false, yes: flags.yes ?? false }),
     );
 
+  program
+    .command("upgrade")
+    .description("Install the latest release over this binary, and refresh the agent skill if it is installed.")
+    .action(() => onUpgrade());
+
   return program;
+}
+
+export async function runUpgrade(): Promise<void> {
+  // From source, process.execPath is Bun itself.
+  if (!BUILD_INFO) throw new Error("This Clueless runs from source. Pull the repository to update it.");
+  const result = await upgrade({ current: packageJson.version, binaryPath: process.execPath, skillPath: SKILL_PATH });
+  if (result.status === "latest") {
+    process.stdout.write(`Clueless ${result.version} is the latest release.\n`);
+    return;
+  }
+  process.stdout.write(`Upgraded Clueless ${result.from} to ${result.to}.\n`);
+  if (result.skill) process.stdout.write(`Updated the agent skill at ${SKILL_PATH}.\n`);
 }
 
 export type FeedbackOptions = { runs: string[]; dryRun: boolean; yes: boolean };
