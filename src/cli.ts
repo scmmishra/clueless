@@ -13,7 +13,14 @@ import {
   type SessionStats,
 } from "./agent.ts";
 import { confirm, isCancel, multiselect } from "@clack/prompts";
+import packageJson from "../package.json" with { type: "json" };
+import { BUILD_INFO } from "./build-info.ts";
 import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
+import { AGENTS, agentSkillStates, type AgentId } from "./skill.ts";
+import { runSkillInstall, runSkillRemove, runSkillStatus, runSkillUpdate } from "./skill-command.ts";
+import { skillStateOf, upgrade } from "./upgrade.ts";
+import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
+import { checkForUpdates } from "./update-check.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
 import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
@@ -106,10 +113,12 @@ export function createProgram(
   onReview: ReviewHandler = runReview,
   onLabel: (options: LabelOptions) => void = runLabel,
   onFeedback: (options: FeedbackOptions) => Promise<void> = runFeedback,
+  onUpgrade: () => Promise<void> = runUpgrade,
 ): Command {
   const program = new Command()
     .name("clueless")
-    .description("Question whether a branch takes the right approach.");
+    .description("Question whether a branch takes the right approach.")
+    .version(packageJson.version);
 
   program
     .command("review")
@@ -184,7 +193,57 @@ export function createProgram(
       onFeedback({ runs, dryRun: flags.dryRun ?? false, yes: flags.yes ?? false }),
     );
 
+  program
+    .command("upgrade")
+    .description("Install the latest release over this binary.")
+    .action(() => onUpgrade());
+
+  const skill = program
+    .command("skill")
+    .description("Manage the agent skill that lets a coding agent, such as Claude Code or Codex, run Clueless.");
+  const agentOption = () => new Option("--agent <agent>", `act on one agent: ${AGENTS.map((agent) => agent.id).join(", ")}`).argParser(parseAgent);
+  skill
+    .command("install")
+    .description("Install the skill that matches this Clueless. In a terminal, pick the agents.")
+    .addOption(agentOption())
+    .action((flags: { agent?: AgentId }) => runSkillInstall(flags));
+  skill
+    .command("update")
+    .description("Replace every installed copy with the skill that matches this Clueless. Edits to it are lost.")
+    .addOption(agentOption())
+    .action((flags: { agent?: AgentId }) => runSkillUpdate(flags));
+  skill
+    .command("remove")
+    .description("Remove the skill. In a terminal, pick the agents.")
+    .addOption(agentOption())
+    .action((flags: { agent?: AgentId }) => runSkillRemove(flags));
+  skill
+    .command("status")
+    .description("Say, for each agent, whether the skill is installed and up to date.")
+    .addOption(agentOption())
+    .option("--json", "print the states as JSON")
+    .action((flags: { agent?: AgentId; json?: boolean }) => runSkillStatus(flags));
+
   return program;
+}
+
+function parseAgent(value: string): AgentId {
+  const agent = AGENTS.find((candidate) => candidate.id === value);
+  if (!agent) throw new InvalidArgumentError(`Choose from ${AGENTS.map((candidate) => candidate.id).join(", ")}.`);
+  return agent.id;
+}
+
+export async function runUpgrade(): Promise<void> {
+  // From source, process.execPath is Bun itself.
+  if (!BUILD_INFO) throw new Error("This Clueless runs from source. Pull the repository to update it.");
+  const result = await upgrade({ current: packageJson.version, binaryPath: process.execPath });
+  if (result.status === "latest") {
+    process.stdout.write(`Clueless ${result.version} is the latest release.\n`);
+    writeNudge(skillNudge(await agentSkillStates(), true));
+    return;
+  }
+  process.stdout.write(`Upgraded Clueless ${result.from} to ${result.to}.\n`);
+  writeNudge(skillNudge(await skillStateOf(process.execPath), true));
 }
 
 export type FeedbackOptions = { runs: string[]; dryRun: boolean; yes: boolean };
@@ -440,6 +499,7 @@ export function recordSafely<T>(recording: Recording, view: ProgressView, call: 
 }
 
 export async function runReview(options: ReviewOptions): Promise<void> {
+  const updates = checkForUpdates();
   const view = new ProgressView();
   const recording: Recording = {};
   // A signal skips finally blocks, so remove snapshots here before exiting.
@@ -458,6 +518,7 @@ export async function runReview(options: ReviewOptions): Promise<void> {
     view.stop();
     recording.history?.close();
   }
+  writeNudge(updateNudge(await updates));
 }
 
 async function reviewWithProgress(options: ReviewOptions, view: ProgressView, recording: Recording): Promise<void> {

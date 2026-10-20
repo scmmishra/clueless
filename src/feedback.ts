@@ -1,4 +1,5 @@
 import { basename } from "node:path";
+import { runGh, type GhRunner } from "./gh.ts";
 import { git } from "./git.ts";
 import type { FeedbackFinding, FeedbackSource, Verdict } from "./history.ts";
 import { repoFromRemoteUrl } from "./pipeline/pull-request.ts";
@@ -174,24 +175,6 @@ export function renderComments(runs: readonly FeedbackRun[]): string[] {
     report.length > room ? `${report.slice(0, room)}\n\n*The report was cut to fit a GitHub comment.*` : report;
   return [main, reportBlock(trimmed)];
 }
-
-// Runs a gh command, with input on stdin, and returns its output.
-export type GhRunner = (args: readonly string[], input?: string) => Promise<string>;
-
-export const runGh: GhRunner = async (args, input) => {
-  const child = Bun.spawn(["gh", ...args], { stdin: input === undefined ? "ignore" : "pipe", stdout: "pipe", stderr: "pipe" });
-  if (input !== undefined && child.stdin) {
-    child.stdin.write(input);
-    await child.stdin.end();
-  }
-  const [stdout, stderr, exitCode] = await Promise.all([
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-    child.exited,
-  ]);
-  if (exitCode !== 0) throw new Error(`gh ${args.slice(0, 2).join(" ")} failed: ${stderr.trim() || stdout.trim()}`);
-  return stdout.trim();
-};
 
 export type FeedbackIssue = { number: number; url: string };
 

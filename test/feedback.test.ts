@@ -7,8 +7,8 @@ import {
   renderComments,
   renderRecords,
   type FeedbackRun,
-  type GhRunner,
 } from "../src/feedback.ts";
+import type { GhRunner } from "../src/gh.ts";
 
 function run(overrides: Partial<FeedbackRun> = {}): FeedbackRun {
   return {
