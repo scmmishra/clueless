@@ -62,6 +62,8 @@ export type SessionInput<T extends z.ZodType> = {
   profile?: SessionProfile;
   // Directory the session may read. Without it, the session gets no tools.
   readableDir?: string;
+  // Called once, when the model's first reply arrives. By then the API has cached the request's prompt.
+  onFirstReply?: () => void;
 };
 
 export type SessionResult<T> = {
@@ -142,7 +144,12 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
       },
     });
 
+    let replied = false;
     for await (const message of session) {
+      if (message.type === "assistant" && !replied) {
+        replied = true;
+        input.onFirstReply?.();
+      }
       if (message.type === "result") result = message;
     }
 

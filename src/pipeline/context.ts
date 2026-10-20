@@ -2,7 +2,12 @@ import type { IntentBrief } from "../schema.ts";
 import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
 
 // Describes the change for any session that reads the snapshot.
-export function describeChange(prepared: PreparedReview): string {
+// Above this, the diff stays in its file and reviewers read the parts they need. It is about 50k tokens.
+export const MAX_INLINE_DIFF_CHARS = 200_000;
+
+// With diff, the diff is included in full unless it is too large.
+export function describeChange(prepared: PreparedReview, diff?: string): string {
+  const inline = diff !== undefined && diff.length <= MAX_INLINE_DIFF_CHARS;
   const { refs } = prepared;
   const files = prepared.changedFiles.map((file) =>
     file.previousPath ? `- ${file.status}: ${file.previousPath} -> ${file.path}` : `- ${file.status}: ${file.path}`,
@@ -15,7 +20,9 @@ export function describeChange(prepared: PreparedReview): string {
     `Branch under review: ${refs.currentBranch} at ${refs.currentCommit}.`,
     `Base: ${refs.baseBranch}. Merge base: ${refs.mergeBase}.`,
     "Your working directory is a read-only snapshot of the branch tip.",
-    `The full diff against the merge base is in ${DIFF_PATH}. Read it first.`,
+    inline
+      ? `The full diff against the merge base is at the end of this section. It is also in ${DIFF_PATH}.`
+      : `The full diff against the merge base is in ${DIFF_PATH}. Read it first.`,
     "Some files were removed from the snapshot: dependencies, generated files, binaries, and likely secrets.",
     "",
     "Changed files:",
@@ -23,6 +30,7 @@ export function describeChange(prepared: PreparedReview): string {
     "",
     "Commits on the branch:",
     ...(commits.length > 0 ? commits : ["- None"]),
+    ...(inline ? ["", "<diff>", diff.trimEnd(), "</diff>"] : []),
   ].join("\n");
 }
 

@@ -26,6 +26,10 @@ export function loadExpertFile(expertId: string, file: string): string {
   return promptFile(`experts/${expertId}/${file}`);
 }
 
+export function loadBasePrompt(): string {
+  return promptFile(BASE_PROMPT_FILE);
+}
+
 // The shared base prompt, then the expert's own prompt, then the output contract when the session reports findings.
 export function loadExpertPrompt(expertId: string, options: { withContract: boolean }): string {
   const parts = [promptFile(BASE_PROMPT_FILE), loadExpertFile(expertId, EXPERT_SYSTEM_FILE)];

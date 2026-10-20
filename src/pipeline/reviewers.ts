@@ -1,11 +1,12 @@
 import { z } from "zod";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
-import { loadExpertFile, loadExpertPrompt } from "../prompts.ts";
+import { join } from "node:path";
+import { EXPERT_SYSTEM_FILE, loadBasePrompt, loadExpertFile, loadExpertPrompt, loadOutputContract } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
 import { describeChange, describeIntent } from "./context.ts";
 import { checkLocation } from "./locations.ts";
-import type { PreparedReview } from "./prepare.ts";
+import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
 
 const REVIEWER_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
 const DESIGN_LIMITS: SessionLimits = { maxTurns: 40, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
@@ -132,32 +133,42 @@ async function designBlind(
   return output.design;
 }
 
-function openingLines(reviewer: Reviewer, design: string | undefined): string[] {
-  if (design) return [loadExpertFile(reviewer.id, "turn-2.md"), "", "## Your turn 1 design", "", design];
-  return [`Review the change below as the ${reviewer.name} reviewer.`];
+// The same text for every reviewer in a run, byte for byte, so the API caches it once and each reviewer reads it from
+// the cache. Everything that differs between reviewers goes in the first message instead.
+export function sharedReviewPrompt(prepared: PreparedReview, intent: IntentBrief | undefined, diff: string): string {
+  const parts = [loadBasePrompt(), loadOutputContract(), describeChange(prepared, diff), describeIntent(intent)];
+  return `${parts.map((part) => part.trimEnd()).join("\n\n")}\n`;
 }
 
-function reviewRequest(
-  reviewer: Reviewer,
-  prepared: PreparedReview,
-  intent: IntentBrief | undefined,
-  design: string | undefined,
-): string {
-  const opening = openingLines(reviewer, design);
-  return [...opening, "", describeChange(prepared), "", describeIntent(intent)].join("\n");
+export function reviewRequest(reviewer: Reviewer, design: string | undefined): string {
+  const opening = design
+    ? [loadExpertFile(reviewer.id, "turn-2.md"), "", "## Your turn 1 design", "", design]
+    : [`Review the change described in the system prompt as the ${reviewer.name} reviewer.`];
+  return [loadExpertFile(reviewer.id, EXPERT_SYSTEM_FILE).trimEnd(), "", ...opening].join("\n");
 }
+
+export type ReviewerSession = {
+  sharedPrompt: string;
+  intent?: IntentBrief;
+  profile?: SessionProfile;
+  // Resolves once the shared prompt is cached. The review session waits for it, the blind design turn does not.
+  cached: Promise<void>;
+  onFirstReply?: () => void;
+};
 
 export async function runReviewer(
   reviewer: Reviewer,
   prepared: PreparedReview,
-  intent?: IntentBrief,
-  profile?: SessionProfile,
+  session: ReviewerSession,
 ): Promise<ReviewerResult> {
+  const { intent, profile } = session;
   const design = reviewer.blindFirst ? await designBlind(reviewer, prepared, intent, profile) : undefined;
+  await session.cached;
   const { output } = await runSession({
     name: reviewer.id,
-    systemPrompt: loadExpertPrompt(reviewer.id, { withContract: true }),
-    prompt: reviewRequest(reviewer, prepared, intent, design),
+    systemPrompt: session.sharedPrompt,
+    prompt: reviewRequest(reviewer, design),
+    onFirstReply: session.onFirstReply,
     schema: ReviewerOutputSchema,
     effort: REVIEWER_EFFORT,
     limits: REVIEWER_LIMITS,
@@ -175,15 +186,31 @@ export async function runReviewer(
 }
 
 // Runs the reviewers from one queue. A reviewer starts as soon as another finishes.
+// Requests sent before the shared prompt is cached all miss the cache, so the first reviewer without a blind design
+// turn goes alone. The others' review sessions wait for its first reply, or for it to end.
 export async function runReviewers(
   prepared: PreparedReview,
   options: RunReviewersOptions = {},
 ): Promise<ReviewerResult[]> {
-  return mapWithConcurrency(options.reviewers ?? REVIEWERS, REVIEWER_CONCURRENCY, async (reviewer) => {
+  const reviewers = options.reviewers ?? REVIEWERS;
+  const diff = await Bun.file(join(prepared.snapshot.dir, DIFF_PATH)).text();
+  const sharedPrompt = sharedReviewPrompt(prepared, options.intent, diff);
+  const first = reviewers.find((reviewer) => !reviewer.blindFirst);
+  const { promise: cached, resolve: markCached } = Promise.withResolvers<void>();
+  if (!first) markCached();
+  const session = { sharedPrompt, intent: options.intent, profile: options.profile };
+  // The first reviewer goes to the front of the queue. Results keep the panel order.
+  const queue = first ? [first, ...reviewers.filter((reviewer) => reviewer !== first)] : reviewers;
+  const results = await mapWithConcurrency(queue, REVIEWER_CONCURRENCY, async (reviewer) => {
     options.onStart?.(reviewer);
+    const warming = reviewer === first;
     let result: ReviewerResult;
     try {
-      result = await runReviewer(reviewer, prepared, options.intent, options.profile);
+      result = await runReviewer(reviewer, prepared, {
+        ...session,
+        cached: warming ? Promise.resolve() : cached,
+        ...(warming ? { onFirstReply: markCached } : {}),
+      });
     } catch (error) {
       result = {
         reviewerId: reviewer.id,
@@ -191,7 +218,9 @@ export async function runReviewers(
         error: error instanceof Error ? error.message : String(error),
       };
     }
+    if (warming) markCached();
     options.onEnd?.(result);
     return result;
   });
+  return reviewers.map((reviewer) => results[queue.indexOf(reviewer)] as ReviewerResult);
 }
