@@ -19,8 +19,10 @@ To update, run `clueless upgrade`. It replaces the binary with the latest releas
 To let Claude Code run Clueless for you, install the agent skill. It tells the agent to ask before it runs a review, to check the findings, and to label them:
 
 ```sh
-mkdir -p ~/.claude/skills/clueless && gh api repos/scmmishra/clueless/contents/skills/clueless/SKILL.md -H "Accept: application/vnd.github.raw" > ~/.claude/skills/clueless/SKILL.md
+clueless skill install
 ```
+
+The skill goes in `~/.claude/skills/clueless`. Each Clueless carries the skill that matches it. `clueless skill status` says whether yours is up to date, `clueless skill update` replaces it, and `clueless skill remove` deletes it. An update replaces any edits you made to the installed skill.
 
 ## How it works
 

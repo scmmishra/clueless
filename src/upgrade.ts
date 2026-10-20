@@ -1,13 +1,11 @@
 import { existsSync } from "node:fs";
 import { chmod, mkdtemp, rename, rm } from "node:fs/promises";
-import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { runGh, type GhRunner } from "./gh.ts";
 
 export const RELEASE_REPO = "scmmishra/clueless";
 // The asset name scripts/build.ts produces and install.sh downloads.
 export const RELEASE_ASSET = "clueless-darwin-arm64";
-export const SKILL_PATH = join(homedir(), ".claude", "skills", "clueless", "SKILL.md");
 
 export type UpgradeTarget = {
   current: string;

@@ -16,7 +16,8 @@ import { confirm, isCancel, multiselect } from "@clack/prompts";
 import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
 import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
-import { SKILL_PATH, upgrade } from "./upgrade.ts";
+import { installSkill, removeSkill, SKILL_PATH, skillState, updateSkill } from "./skill.ts";
+import { upgrade } from "./upgrade.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
 import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
@@ -194,7 +195,30 @@ export function createProgram(
     .description("Install the latest release over this binary, and refresh the agent skill if it is installed.")
     .action(() => onUpgrade());
 
+  const skill = program
+    .command("skill")
+    .description(`Manage the agent skill that lets Claude Code run Clueless, at ${SKILL_PATH}.`);
+  skill.command("install").description("Install the skill that matches this Clueless.").action(() => print(installSkill()));
+  skill
+    .command("update")
+    .description("Replace the installed skill with the one that matches this Clueless. Edits to it are lost.")
+    .action(() => print(updateSkill()));
+  skill.command("remove").description("Remove the skill.").action(() => print(removeSkill()));
+  skill.command("status").description("Say whether the skill is installed and up to date.").action(() => print(skillStatus()));
+
   return program;
+}
+
+async function print(message: Promise<string>): Promise<void> {
+  process.stdout.write(`${await message}\n`);
+}
+
+async function skillStatus(): Promise<string> {
+  const state = await skillState();
+  if (state.status === "missing") return "The agent skill is not installed. Run clueless skill install to add it.";
+  const from = state.version ? `Clueless ${state.version}` : "an unknown version";
+  if (state.status === "outdated") return `The agent skill is out of date. It is from ${from}. Run clueless skill update.`;
+  return `The agent skill is up to date. It is from ${from}.`;
 }
 
 export async function runUpgrade(): Promise<void> {
