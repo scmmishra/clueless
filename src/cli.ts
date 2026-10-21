@@ -671,9 +671,22 @@ async function reviewAndReport(
   }
 }
 
+// Shown when clueless runs with no arguments. clueless help lists every option.
+export const QUICK_START = `Clueless reviews a committed branch: its approach, its defects and its design.
+
+  clueless review <branch> -o review.md   review a branch against the default branch
+  clueless review --pr 123 -o review.md   review a pull request
+  clueless label <run>                    record your verdict on each finding
+  clueless feedback                       share your labels to improve Clueless
+  clueless skill install                  let Claude Code or Codex run Clueless
+
+Run clueless help <command> to see its options.
+`;
+
 if (import.meta.main) {
   try {
-    await createProgram().parseAsync(process.argv);
+    if (process.argv.length <= 2) process.stdout.write(QUICK_START);
+    else await createProgram().parseAsync(process.argv);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
