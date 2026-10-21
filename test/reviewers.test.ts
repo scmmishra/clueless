@@ -64,6 +64,19 @@ describe("shared review prompt", () => {
 });
 
 describe("runReviewers", () => {
+  test("runs at most --concurrency review sessions at once", async () => {
+    events.length = 0;
+    const intent = { outcome: "Add a constant.", requirements: [], authorDesign: [], otherGoals: [], assumptions: [] };
+    await runReviewers(prepared, { intent: intent as unknown as IntentBrief, concurrency: 2 });
+    let running = 0;
+    let most = 0;
+    for (const event of events) {
+      running += event.startsWith("start") ? 1 : -1;
+      most = Math.max(most, running);
+    }
+    expect(most).toBe(2);
+  });
+
   test("one reviewer replies before the other review sessions start, and results keep panel order", async () => {
     events.length = 0;
     const intent = { outcome: "Add a constant.", requirements: [], authorDesign: [], otherGoals: [], assumptions: [] };

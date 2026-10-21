@@ -131,6 +131,12 @@ describe("clueless review arguments", () => {
     await expect(parseReviewStrictly(["feature", "--pr", "12"])).rejects.toThrow("Pass either --pr or branches, not both.");
   });
 
+  test("accepts --concurrency from 1 to the number of reviewers", async () => {
+    expect((await parseReview(["--concurrency", "12"]))?.concurrency).toBe(12);
+    await expect(parseReviewStrictly(["--concurrency", "0"])).rejects.toThrow("Give a whole number from 1 to 12.");
+    await expect(parseReviewStrictly(["--concurrency", "13"])).rejects.toThrow("Give a whole number from 1 to 12.");
+  });
+
   test("accepts both branches", async () => {
     expect(await parseReview(["feature", "develop"])).toEqual({
       currentBranch: "feature",

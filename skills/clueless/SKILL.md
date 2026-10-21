@@ -41,7 +41,7 @@ Prefer the defaults: `clueless review <branch> -o review.md`.
 
 - Results vary across models and reasoning levels. Runs with different settings cannot be compared, and labels from them lose their value. A consistent configuration matters more than the best one.
 - The one change you may make is `--model sonnet`, when you are confident the change is small and simple. Once you pick a model for a branch, use the same model for every run on that branch.
-- Do not change `--reasoning`, and do not use `--only` or `--fresh-intent`, unless the user asks for them by name.
+- Do not change `--reasoning` or `--concurrency`, and do not use `--only` or `--fresh-intent`, unless the user asks for them by name.
 - Say in your summary which model the run used.
 
 | Option | What it does |
@@ -49,6 +49,7 @@ Prefer the defaults: `clueless review <branch> -o review.md`.
 | `--model sonnet` | Runs the reviewers on Sonnet. Cheaper, with less depth. |
 | `--reasoning <level>` | Changes the reviewers' effort. Only when the user asks. |
 | `--only <names>` | Runs part of the panel, by reviewer name or layer. Only when the user asks. Say the review is partial. |
+| `--concurrency <n>` | Sets how many reviewers run at once. It changes timing, not results. Only when the user asks, for example after rate limit failures. |
 | `--fresh-intent` | Infers the intent brief again instead of reusing it. Only when the user asks. |
 
 Do not use `--debug` for a real review. It runs on a small model and is only a test of the setup.

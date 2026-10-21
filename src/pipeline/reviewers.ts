@@ -66,7 +66,7 @@ export function selectReviewers(names: readonly string[]): Reviewer[] {
   return REVIEWERS.filter((reviewer) => names.includes(reviewer.id) || layers.has(reviewer.layer));
 }
 
-// At most this many reviewers run at once, to stay under rate limits.
+// At most this many reviewers run at once by default, to stay under rate limits. --concurrency changes it.
 export const REVIEWER_CONCURRENCY = 7;
 
 const BlindDesignSchema = z.object({ design: z.string().min(1) });
@@ -80,6 +80,8 @@ export type RunReviewersOptions = {
   reviewers?: readonly Reviewer[];
   intent?: IntentBrief;
   profile?: SessionProfile;
+  // Defaults to REVIEWER_CONCURRENCY.
+  concurrency?: number;
   onStart?: (reviewer: Reviewer) => void;
   onEnd?: (result: ReviewerResult) => void;
 };
@@ -201,7 +203,7 @@ export async function runReviewers(
   const session = { sharedPrompt, intent: options.intent, profile: options.profile };
   // The first reviewer goes to the front of the queue. Results keep the panel order.
   const queue = first ? [first, ...reviewers.filter((reviewer) => reviewer !== first)] : reviewers;
-  const results = await mapWithConcurrency(queue, REVIEWER_CONCURRENCY, async (reviewer) => {
+  const results = await mapWithConcurrency(queue, options.concurrency ?? REVIEWER_CONCURRENCY, async (reviewer) => {
     options.onStart?.(reviewer);
     const warming = reviewer === first;
     let result: ReviewerResult;

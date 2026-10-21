@@ -39,6 +39,7 @@ import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnaps
 import {
   LAYER_NAMES,
   REVIEWER_EFFORT,
+  REVIEWER_CONCURRENCY,
   REVIEWERS,
   runReviewers,
   selectReviewers,
@@ -76,6 +77,8 @@ export type ReviewOptions = {
   reasoning?: EffortLevel;
   // Reviews this pull request instead of the branch arguments. Its head and base are fetched from origin.
   pullRequest?: number;
+  // How many reviewers run at once. It changes timing only, not what reviewers see.
+  concurrency?: number;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -143,6 +146,11 @@ export function createProgram(
       parseReviewerIds,
     )
     .option("--pr <number>", "review this pull request, fetching its head and base from origin", parsePullRequestNumber)
+    .option(
+      "--concurrency <n>",
+      `how many reviewers run at once, 1 to ${REVIEWERS.length} (default: ${REVIEWER_CONCURRENCY})`,
+      parseConcurrency,
+    )
     .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)
@@ -164,6 +172,7 @@ export function createProgram(
           model?: string;
           reasoning?: EffortLevel;
           pr?: number;
+          concurrency?: number;
         },
       ) => {
         if (flags.pr !== undefined && (currentBranch !== DEFAULT_CURRENT_BRANCH || baseBranch !== undefined)) {
@@ -180,6 +189,7 @@ export function createProgram(
           model: flags.model,
           reasoning: flags.reasoning,
           pullRequest: flags.pr,
+          concurrency: flags.concurrency,
         });
       },
     );
@@ -326,6 +336,14 @@ export async function runFeedback(options: FeedbackOptions): Promise<void> {
   }
 }
 
+function parseConcurrency(value: string): number {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1 || number > REVIEWERS.length) {
+    throw new InvalidArgumentError(`Give a whole number from 1 to ${REVIEWERS.length}.`);
+  }
+  return number;
+}
+
 function parsePullRequestNumber(value: string): number {
   const number = Number(value);
   if (!Number.isInteger(number) || number < 1) throw new InvalidArgumentError("Give the pull request's number.");
@@ -420,6 +438,7 @@ async function reviewWithBoard(
   intent: IntentBrief | undefined,
   profile: SessionProfile,
   view: ProgressView,
+  concurrency: number | undefined,
 ): Promise<ReviewerResult[]> {
   view.beginBoard(
     `Review · ${formatModelEffort(profile.model, profile.effort)}`,
@@ -430,6 +449,7 @@ async function reviewWithBoard(
     reviewers,
     intent,
     profile,
+    concurrency,
     onStart: (reviewer) => view.start(reviewer.id, reviewer.id),
     onEnd: (result) =>
       result.status === "completed"
@@ -621,7 +641,14 @@ async function reviewAndReport(
     }
 
     const reviewers = reviewerProfile(profile, options);
-    const reviewerResults = await reviewWithBoard(prepared, options.only ?? REVIEWERS, intent, reviewers, view);
+    const reviewerResults = await reviewWithBoard(
+      prepared,
+      options.only ?? REVIEWERS,
+      intent,
+      reviewers,
+      view,
+      options.concurrency,
+    );
     const compile = await compileWithProgress(reviewerResults, profile, view);
     recordSafely(recording, view, () => run?.recordFindings({ reviewerResults, compile }));
     const synthesis = await synthesizeWithProgress(prepared, intent, compile, reviewerResults, profile, view);
