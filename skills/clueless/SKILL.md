@@ -26,11 +26,13 @@ Run it from inside the repository, and write the report to a file:
 
 ```sh
 clueless review <branch> -o review.md
+clueless review --pr <number> -o review.md
 ```
 
-- The branch defaults to the current one. The base defaults to the remote's default branch.
+- **Use `--pr` when the branch has a pull request on GitHub.** Clueless then fetches the pull request's head and base from `origin`, so the base is current. It also uses the pull request's description as the author's intent.
+- Without `--pr`, the branch defaults to the current one, and the base defaults to the remote's default branch.
 - Reviews take minutes. Run the command in the background, and tell the user you are waiting. Do not poll in a loop.
-- **Fetch first when the base may be old.** Clueless never fetches. If the branch has a pull request, or you know the base moved, run `git fetch origin <base> <branch>`, and review `origin/<branch>`. A stale base makes the review cover other people's changes. If the report lists far more changed files than the pull request has, that is why. Fetch and run again.
+- **Read the warnings at the start of the run.** Without `--pr`, Clueless never fetches. It warns when the local base is behind its upstream, when the base was last fetched more than a day ago, and when uncommitted files are left out of the review. A stale base makes the review cover other people's changes. If it warns about the base, stop the run, fetch or use `--pr`, and run again. Tell the user about every warning.
 - The author's description comes from the branch's pull request. Pass `--intent "<text>"` when there is none or it is out of date, the intent has to document the goal of the change being worked on, and does not have to state what is obvious from the code
 
 ## Keep the configuration consistent
