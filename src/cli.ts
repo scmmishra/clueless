@@ -48,7 +48,7 @@ import {
 } from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
 import { formatCost, formatModelEffort, formatTokens, plural } from "./format.ts";
-import { formatForStdout, renderReport } from "./report.ts";
+import { formatForStdout, renderReport, renderReportYaml, reportFormat, type ReportInput } from "./report.ts";
 import type { IntentBrief } from "./schema.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 
@@ -664,7 +664,7 @@ async function reviewAndReport(
       ].join(" · "),
     );
     view.stop();
-    report = renderReport({
+    const reportInput: ReportInput = {
       prepared,
       intent,
       intentError,
@@ -676,9 +676,11 @@ async function reviewAndReport(
       runName: run?.name,
       reviewerSetup: formatModelEffort(reviewers.model, reviewers.effort),
       only: options.only?.map((reviewer) => reviewer.id),
-    });
+    };
+    report = renderReport(reportInput);
     if (options.output) {
-      await Bun.write(options.output, report);
+      // History keeps the Markdown. The file gets the format its extension asks for.
+      await Bun.write(options.output, reportFormat(options.output) === "yaml" ? renderReportYaml(reportInput) : report);
       process.stderr.write(`Report written to ${options.output}\n`);
     } else {
       process.stdout.write(`\n${formatForStdout(report)}`);

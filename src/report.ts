@@ -82,6 +82,99 @@ export function renderReport(input: ReportInput): string {
   return `${lines.join("\n").trimEnd()}\n`;
 }
 
+export type ReportFormat = "markdown" | "yaml";
+
+// -o review.yml writes YAML. Any other file gets Markdown.
+export function reportFormat(path: string): ReportFormat {
+  return /\.ya?ml$/i.test(path) ? "yaml" : "markdown";
+}
+
+// The same data as the Markdown report, for people who prefer it and for tools. Optional fields are left out when
+// empty, so every key present has something to say.
+export function renderReportYaml(input: ReportInput): string {
+  const { prepared } = input;
+  const { refs } = prepared;
+  const findingsById = new Map(collectFindings(input.reviewerResults).map((finding) => [finding.id, finding]));
+  const groups = input.compile.compiled.groups;
+  const items = input.synthesis?.items ?? [];
+  const intent = input.intent;
+  const report = {
+    ...(input.runName ? { run: input.runName } : {}),
+    branch: refs.currentBranch,
+    commit: short(refs.currentCommit),
+    base: refs.baseBranch,
+    merge_base: short(refs.mergeBase),
+    changed_files: prepared.changedFiles.length,
+    commits: prepared.commits.length,
+    ...(input.debug ? { debug: DEBUG_NOTICE.replaceAll("**", "") } : {}),
+    ...(groups.length > 0 ? { how_to_read: READING_GUIDE.replaceAll("**", "") } : {}),
+    ...(intent
+      ? {
+          intent: {
+            source: intentSource(intent),
+            outcome: intent.outcome,
+            ...(intent.reach ? { reach: { level: intent.reach.level, reason: intent.reach.reason } } : {}),
+            ...(intent.otherGoals.length > 0 ? { other_goals: intent.otherGoals } : {}),
+          },
+        }
+      : {}),
+    ...(items.length > 0 ? { structure: items.map((item, index) => synthesisItemData(item, index + 1)) } : {}),
+    findings: groups.map((group, index) => groupData(group, index + 1, findingsById)),
+    limitations: limitations(input),
+    sessions: {
+      ...(input.reviewerSetup ? { reviewers: input.reviewerSetup } : {}),
+      list: sessionRows(input).map(({ name, result, costUsd }) => ({
+        name,
+        ...(result ? { result } : {}),
+        ...(costUsd === undefined ? {} : { cost_usd: roundCost(costUsd) }),
+      })),
+      total_cost_usd: roundCost(totalCost(input)),
+    },
+  };
+  return Bun.YAML.stringify(report, null, 2);
+}
+
+function roundCost(usd: number): number {
+  return Math.round(usd * 100) / 100;
+}
+
+function synthesisItemData(item: SynthesisItem, number: number) {
+  return {
+    id: `S${number}`,
+    kind: item.kind,
+    ...(item.level ? { level: item.level } : {}),
+    title: item.title,
+    findings: item.groups,
+    ...(item.counterfactual ? { if_this_changed: item.counterfactual } : {}),
+    ...(item.remains ? { remains: item.remains } : {}),
+    evidence: item.evidence,
+    ...(item.kind === "tension" ? { position: item.direction } : { direction: item.direction }),
+    would_be_wrong_if: item.wouldBeWrongIf,
+  };
+}
+
+function groupData(group: CompiledGroup, number: number, findingsById: Map<string, Finding>) {
+  const facts = groupFacts(group, findingsById);
+  return {
+    number,
+    summary: group.summary,
+    level: group.level,
+    priority: group.priority,
+    raised_by: facts.reviewers,
+    pre_existing: facts.preExisting,
+    judgement: facts.judgement,
+    decision: group.decision,
+    ...(group.cause ? { cause: group.cause } : {}),
+    locations: facts.locations.map(({ location, note }) => (note ? `${location} (unverified: ${note})` : location)),
+    evidence: group.evidence,
+    consequence: group.consequence,
+    alternatives: group.remedies,
+    tradeoff: group.tradeoff,
+    ...(facts.assumptions.length > 0 ? { assumptions: facts.assumptions } : {}),
+    ...(group.contradictions.length > 0 ? { contradictions: group.contradictions } : {}),
+  };
+}
+
 // Group numbers match the numbered findings below the section.
 function renderSynthesisItem(item: SynthesisItem, number: number): string[] {
   const label = item.kind === "tension" ? "Tension" : `Cause (${item.level})`;
@@ -104,17 +197,40 @@ function intentSource(intent: IntentBrief): string {
   return intent.reusedFromRun ? `${source}, reused from run ${intent.reusedFromRun}` : source;
 }
 
-function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {
+// What a group's source findings add to it. Both report formats show these.
+type GroupFacts = {
+  reviewers: string[];
+  assumptions: string[];
+  preExisting: boolean;
+  judgement: boolean;
+  locations: { location: string; note?: string }[];
+};
+
+function groupFacts(group: CompiledGroup, findingsById: Map<string, Finding>): GroupFacts {
   const sources = group.sourceFindingIds.flatMap((id) => findingsById.get(id) ?? []);
-  const reviewers = [...new Set(sources.map((finding) => finding.reviewerId))];
-  const assumptions = [...new Set(sources.flatMap((finding) => finding.assumptions))];
+  const locations = new Map<string, { location: string; note?: string }>();
+  for (const finding of sources) {
+    const location = `${finding.file}:${finding.lines.start}-${finding.lines.end}`;
+    locations.set(location, { location, ...(finding.locationNote ? { note: finding.locationNote } : {}) });
+  }
+  return {
+    reviewers: [...new Set(sources.map((finding) => finding.reviewerId))],
+    assumptions: [...new Set(sources.flatMap((finding) => finding.assumptions))],
+    preExisting: sources.some((finding) => finding.preExisting),
+    // A group counts as judgement only when no source finding rests on something citable.
+    judgement: sources.length > 0 && sources.every((finding) => finding.basis === "judgement"),
+    locations: [...locations.values()],
+  };
+}
+
+function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {
+  const { reviewers, assumptions, preExisting, judgement, locations } = groupFacts(group, findingsById);
   const tags = [
     `\`${group.level}\``,
     `\`${group.priority}\``,
     `raised by ${reviewers.join(", ")}`,
-    ...(sources.some((finding) => finding.preExisting) ? ["builds on pre-existing code"] : []),
-    // A group counts as judgement only when no source finding rests on something citable.
-    ...(sources.length > 0 && sources.every((finding) => finding.basis === "judgement") ? ["judgement"] : []),
+    ...(preExisting ? ["builds on pre-existing code"] : []),
+    ...(judgement ? ["judgement"] : []),
   ];
 
   // Markdown joins consecutive lines into one paragraph, so every field gets its own block.
@@ -126,7 +242,8 @@ function renderGroup(group: CompiledGroup, number: number, findingsById: Map<str
   ];
   lines.push(`**Decision:** ${group.decision}`, "");
   if (group.cause) lines.push(`**Cause:** ${group.cause}`, "");
-  lines.push(`**Locations:** ${locations(sources).join(", ")}`, "");
+  const cited = locations.map(({ location, note }) => `\`${location}\`${note ? ` (unverified: ${note})` : ""}`);
+  lines.push(`**Locations:** ${cited.join(", ")}`, "");
   lines.push("**Evidence:**", "", ...group.evidence.map((item) => `- ${item}`), "");
   lines.push(`**Consequence:** ${group.consequence}`, "");
   lines.push(group.remedies.length > 1 ? "**Alternatives:**" : "**Alternative:**", "");
@@ -141,15 +258,6 @@ function renderGroup(group: CompiledGroup, number: number, findingsById: Map<str
   return lines;
 }
 
-function locations(sources: readonly Finding[]): string[] {
-  const unique = new Map<string, string>();
-  for (const finding of sources) {
-    const location = `${finding.file}:${finding.lines.start}-${finding.lines.end}`;
-    const note = finding.locationNote ? ` (unverified: ${finding.locationNote})` : "";
-    unique.set(location, `\`${location}\`${note}`);
-  }
-  return [...unique.values()];
-}
 
 // Renders the markdown report as styled terminal text. Files and pipes get the markdown itself.
 export function formatForStdout(markdown: string): string {
@@ -183,35 +291,44 @@ function limitations(input: ReportInput): string[] {
   return items;
 }
 
-function renderSessions(input: ReportInput): string[] {
+// One row per session, in pipeline order. A supporting step, such as an expert's design turn, has no result.
+type SessionRow = { name: string; result?: string; costUsd?: number };
+
+function sessionRows(input: ReportInput): SessionRow[] {
   const costs = new Map(input.sessions.map((session) => [session.name, session.costUsd]));
-  const cost = (name: string) => {
-    const usd = costs.get(name);
-    return usd === undefined ? "" : ` · ${formatCost(usd)}`;
+  const row = (name: string, result?: string): SessionRow => {
+    const costUsd = costs.get(name);
+    return { name, ...(result ? { result } : {}), ...(costUsd === undefined ? {} : { costUsd }) };
   };
-  const total = input.sessions.reduce((sum, session) => sum + session.costUsd, 0);
   // Sessions named "<reviewer>:<step>" support a reviewer, such as an expert's design turn.
   const steps = (reviewerId: string) =>
-    input.sessions
-      .filter((session) => session.name.startsWith(`${reviewerId}:`))
-      .map((session) => `- ${session.name}${cost(session.name)}`);
+    input.sessions.filter((session) => session.name.startsWith(`${reviewerId}:`)).map((session) => row(session.name));
   return [
-    ...(input.reviewerSetup ? [`Reviewers: ${input.reviewerSetup}`, ""] : []),
-    `- intent: ${input.intentError ? "failed" : input.intent?.reusedFromRun ? "reused" : "done"}${cost("intent")}`,
+    row("intent", input.intentError ? "failed" : input.intent?.reusedFromRun ? "reused" : "done"),
     ...input.reviewerResults.flatMap((result) => [
       ...steps(result.reviewerId),
-      `- ${result.reviewerId}: ${result.status === "failed" ? "failed" : plural(result.findings.length, "finding")}${cost(result.reviewerId)}`,
+      row(result.reviewerId, result.status === "failed" ? "failed" : plural(result.findings.length, "finding")),
     ]),
-    ...(costs.has(COMPILE_SESSION)
-      ? [`- ${COMPILE_SESSION}: ${input.compile.error ? "failed" : "done"}${cost(COMPILE_SESSION)}`]
-      : []),
+    ...(costs.has(COMPILE_SESSION) ? [row(COMPILE_SESSION, input.compile.error ? "failed" : "done")] : []),
     ...(input.synthesis
-      ? [
-          `- ${SYNTHESIS_SESSION}: ${input.synthesis.error ? "failed" : plural(input.synthesis.items.length, "item")}${cost(SYNTHESIS_SESSION)}`,
-        ]
+      ? [row(SYNTHESIS_SESSION, input.synthesis.error ? "failed" : plural(input.synthesis.items.length, "item"))]
       : []),
+  ];
+}
+
+function totalCost(input: ReportInput): number {
+  return input.sessions.reduce((sum, session) => sum + session.costUsd, 0);
+}
+
+function renderSessions(input: ReportInput): string[] {
+  return [
+    ...(input.reviewerSetup ? [`Reviewers: ${input.reviewerSetup}`, ""] : []),
+    ...sessionRows(input).map(
+      ({ name, result, costUsd }) =>
+        `- ${name}${result ? `: ${result}` : ""}${costUsd === undefined ? "" : ` · ${formatCost(costUsd)}`}`,
+    ),
     "",
-    `Estimated total: ${formatCost(total)}`,
+    `Estimated total: ${formatCost(totalCost(input))}`,
   ];
 }
 
