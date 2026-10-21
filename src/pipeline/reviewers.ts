@@ -2,7 +2,14 @@ import { z } from "zod";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { join } from "node:path";
-import { EXPERT_SYSTEM_FILE, loadBasePrompt, loadExpertFile, loadExpertPrompt, loadOutputContract } from "../prompts.ts";
+import {
+  EXPERT_SYSTEM_FILE,
+  loadBasePrompt,
+  loadExpertFile,
+  loadExpertPrompt,
+  loadOutputContract,
+  loadWritingRules,
+} from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
 import { describeChange, describeIntent } from "./context.ts";
 import { checkLocation } from "./locations.ts";
@@ -138,7 +145,13 @@ async function designBlind(
 // The same text for every reviewer in a run, byte for byte, so the API caches it once and each reviewer reads it from
 // the cache. Everything that differs between reviewers goes in the first message instead.
 export function sharedReviewPrompt(prepared: PreparedReview, intent: IntentBrief | undefined, diff: string): string {
-  const parts = [loadBasePrompt(), loadOutputContract(), describeChange(prepared, diff), describeIntent(intent)];
+  const parts = [
+    loadBasePrompt(),
+    loadOutputContract(),
+    loadWritingRules(),
+    describeChange(prepared, diff),
+    describeIntent(intent),
+  ];
   return `${parts.map((part) => part.trimEnd()).join("\n\n")}\n`;
 }
 

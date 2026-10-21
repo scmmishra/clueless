@@ -1,4 +1,5 @@
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
+import { loadWritingRules } from "../prompts.ts";
 import {
   CompiledFindingsSchema,
   type CompiledFindings,
@@ -100,7 +101,7 @@ export async function compileFindings(
   try {
     const { output } = await runSession({
       name: COMPILE_SESSION,
-      systemPrompt: SYSTEM_PROMPT,
+      systemPrompt: `${SYSTEM_PROMPT}\n\n${loadWritingRules()}`,
       prompt: `Findings as JSON:\n${JSON.stringify(findings, null, 2)}`,
       schema: CompiledFindingsSchema,
       effort: "medium",

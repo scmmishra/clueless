@@ -1,5 +1,5 @@
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
-import { loadSynthesisPrompt } from "../prompts.ts";
+import { loadSynthesisPrompt, loadWritingRules } from "../prompts.ts";
 import { SynthesisOutputSchema, type CompiledGroup, type Finding, type IntentBrief, type SynthesisItem } from "../schema.ts";
 
 type Reach = NonNullable<IntentBrief["reach"]>["level"];
@@ -91,7 +91,7 @@ export async function synthesize(input: SynthesisInput): Promise<SynthesisResult
   try {
     const { output } = await runSession({
       name: SYNTHESIS_SESSION,
-      systemPrompt: loadSynthesisPrompt(),
+      systemPrompt: `${loadSynthesisPrompt().trimEnd()}\n\n${loadWritingRules()}`,
       prompt: [
         describeIntent(input.intent),
         "",
