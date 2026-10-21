@@ -34,7 +34,7 @@ import {
 } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { reviewWarnings } from "./pipeline/warnings.ts";
-import { findPullRequest } from "./pipeline/pull-request.ts";
+import { fetchPullRequest, findPullRequest, type PullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
 import {
   LAYER_NAMES,
@@ -74,6 +74,8 @@ export type ReviewOptions = {
   // The model and effort for the reviewer sessions. Intent and compile keep their own.
   model?: string;
   reasoning?: EffortLevel;
+  // Reviews this pull request instead of the branch arguments. Its head and base are fetched from origin.
+  pullRequest?: number;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -140,6 +142,7 @@ export function createProgram(
       "run only these reviewers or layers (approach, generalists, specialists), comma-separated",
       parseReviewerIds,
     )
+    .option("--pr <number>", "review this pull request, fetching its head and base from origin", parsePullRequestNumber)
     .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)
@@ -160,8 +163,12 @@ export function createProgram(
           output?: string;
           model?: string;
           reasoning?: EffortLevel;
+          pr?: number;
         },
       ) => {
+        if (flags.pr !== undefined && (currentBranch !== DEFAULT_CURRENT_BRANCH || baseBranch !== undefined)) {
+          throw new Error("Pass either --pr or branches, not both.");
+        }
         await onReview({
           currentBranch,
           baseBranch,
@@ -172,6 +179,7 @@ export function createProgram(
           output: flags.output,
           model: flags.model,
           reasoning: flags.reasoning,
+          pullRequest: flags.pr,
         });
       },
     );
@@ -316,6 +324,12 @@ export async function runFeedback(options: FeedbackOptions): Promise<void> {
   } finally {
     history.close();
   }
+}
+
+function parsePullRequestNumber(value: string): number {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 1) throw new InvalidArgumentError("Give the pull request's number.");
+  return number;
 }
 
 function parseFindingNumber(value: string): number {
@@ -463,8 +477,11 @@ async function authorDescription(
   prepared: PreparedReview,
   options: ReviewOptions,
   view: ProgressView,
+  // Already read for --pr, so it is not looked up again.
+  pullRequest?: PullRequest,
 ): Promise<AuthorDescription | undefined> {
   if (options.intent) return { text: options.intent };
+  if (pullRequest) return descriptionFromPullRequest(pullRequest);
   view.start("pull-request", "Pull request");
   const lookup = await findPullRequest(prepared);
   if (!lookup.pullRequest) {
@@ -537,10 +554,20 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
     recordSafely(recording, view, () => recording.run?.recordSession(stats));
   });
 
+  const target =
+    options.pullRequest === undefined
+      ? undefined
+      : await view.task(
+          "pull-request",
+          "Pull request",
+          () => fetchPullRequest(process.cwd(), options.pullRequest as number),
+          (result) => `#${result.pullRequest.number} ${result.headName} into ${result.base}`,
+        );
+  const refs = target ? { currentBranch: target.head, baseBranch: target.base, currentLabel: target.headName } : {};
   const prepared = await view.task(
     "prepare",
     "Snapshot",
-    () => prepare({ repoPath: process.cwd(), ...options }),
+    () => prepare({ repoPath: process.cwd(), ...options, ...refs }),
     (result) =>
       `${result.refs.currentBranch} vs ${result.refs.baseBranch} · ${plural(result.changedFiles.length, "file")}`,
   );
@@ -563,7 +590,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
     } catch (error) {
       historyFailed(recording, view, error);
     }
-    await reviewAndReport(prepared, options, profile, view, recording);
+    await reviewAndReport(prepared, options, profile, view, recording, target?.pullRequest);
   } finally {
     await removeSnapshots(prepared);
   }
@@ -575,13 +602,14 @@ async function reviewAndReport(
   profile: SessionProfile,
   view: ProgressView,
   recording: Recording,
+  pullRequest?: PullRequest,
 ): Promise<void> {
   const { run } = recording;
   let intent: IntentBrief | undefined;
   let report: string | undefined;
   try {
     let intentError: string | undefined;
-    const description = await authorDescription(prepared, options, view);
+    const description = await authorDescription(prepared, options, view, pullRequest);
     view.start("intent", "Intent");
     try {
       intent = await resolveIntent(prepared, description, options, profile, recording, view);

@@ -48,6 +48,7 @@ clueless review my-branch -o review.md
 ```
 
 - The base defaults to the remote's default branch. Pass another as a second argument.
+- `--pr 123` reviews a pull request instead. Clueless fetches its head and base from `origin`, so you need no local branch, and the base is current.
 - Clueless never fetches. Before a run it warns when your local base is behind its upstream, when the base was last fetched more than a day ago, and when you have uncommitted files that the review leaves out.
 - `-o <file>` writes the report to a file. Without it, the report goes to stdout.
 - `--intent "<text>"` replaces the pull request description.

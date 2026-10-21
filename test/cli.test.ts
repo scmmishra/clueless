@@ -122,6 +122,15 @@ describe("clueless review arguments", () => {
     expect(received).toEqual({ run: "6b8cff33", finding: 2, verdict: "intentional" });
   });
 
+  test("reads --pr as a pull request number", async () => {
+    expect((await parseReview(["--pr", "16240"]))?.pullRequest).toBe(16240);
+    await expect(parseReviewStrictly(["--pr", "abc"])).rejects.toThrow("Give the pull request's number.");
+  });
+
+  test("rejects --pr with branch arguments", async () => {
+    await expect(parseReviewStrictly(["feature", "--pr", "12"])).rejects.toThrow("Pass either --pr or branches, not both.");
+  });
+
   test("accepts both branches", async () => {
     expect(await parseReview(["feature", "develop"])).toEqual({
       currentBranch: "feature",

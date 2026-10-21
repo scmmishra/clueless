@@ -19,6 +19,8 @@ export type PrepareInput = {
   currentBranch: string;
   // Undefined means the remote's default branch.
   baseBranch?: string;
+  // The name to show for the reviewed branch, when currentBranch is a commit.
+  currentLabel?: string;
 };
 
 export type ResolvedRefs = {
@@ -127,7 +129,7 @@ export async function resolveRefs(input: PrepareInput): Promise<ResolvedRefs> {
   }
 
   return {
-    currentBranch: await currentBranchLabel(input.repoPath, input.currentBranch),
+    currentBranch: input.currentLabel ?? (await currentBranchLabel(input.repoPath, input.currentBranch)),
     currentCommit,
     baseBranch,
     baseCommit,

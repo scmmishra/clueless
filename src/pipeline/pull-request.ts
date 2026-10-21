@@ -62,6 +62,38 @@ function parseJson(text: string): unknown {
   }
 }
 
+const PullRequestTargetSchema = PullRequestSchema.extend({ headRefName: z.string(), baseRefName: z.string() });
+
+export type PullRequestTarget = {
+  pullRequest: PullRequest;
+  // The commit to review, and the branch name to show for it.
+  head: string;
+  headName: string;
+  // The base as a remote branch, current as of the fetch.
+  base: string;
+};
+
+// Reads a pull request by number and fetches its head and base from origin. The review then needs no local branch, and
+// its base is current. GitHub serves every pull request's head, including one from a fork, at refs/pull/<n>/head.
+export async function fetchPullRequest(repoPath: string, number: number): Promise<PullRequestTarget> {
+  let repo: string | undefined;
+  try {
+    repo = repoFromRemoteUrl(await git(repoPath, ["remote", "get-url", PREFERRED_REMOTE]));
+  } catch (error) {
+    if (error instanceof GitError) throw new Error(`--pr needs an ${PREFERRED_REMOTE} remote on GitHub.`);
+    throw error;
+  }
+  if (!repo) throw new Error(`Could not read the repository from the ${PREFERRED_REMOTE} remote.`);
+  const output = await runGh(repoPath, [
+    "pr", "view", String(number), "--repo", repo, "--json", `${GH_FIELDS},headRefName,baseRefName`,
+  ]);
+  const parsed = PullRequestTargetSchema.safeParse(parseJson(output));
+  if (!parsed.success) throw new Error("gh returned the pull request in an unexpected format.");
+  const { headRefName, baseRefName, ...pullRequest } = parsed.data;
+  await git(repoPath, ["fetch", "--quiet", "--no-tags", PREFERRED_REMOTE, `refs/pull/${number}/head`, baseRefName]);
+  return { pullRequest, head: pullRequest.headRefOid, headName: headRefName, base: `${PREFERRED_REMOTE}/${baseRefName}` };
+}
+
 // Finds the branch's pull request with the GitHub CLI. Any failure means the review continues without it.
 export async function findPullRequest(prepared: PreparedReview): Promise<PullRequestLookup> {
   const { currentBranch, currentCommit } = prepared.refs;
