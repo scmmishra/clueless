@@ -13,10 +13,11 @@ A review is slow and expensive. Follow these rules.
 
 1. **Never run it without explicit permission.** A request for a "clueless review" counts as permission. A request to look at the code, or a general question, does not. If you are unsure, ask.
 2. **Tell the user how many tokens it may use before you run it.** Say that it may take a while. Give these figures from past runs. They leave out cache reads, the same as the count Clueless prints at the end.
-   - A small change of a few files: up to about 300k tokens, and 1 to 3 minutes.
-   - A medium branch of about 20 files: 650k to 800k tokens, and 4 to 6 minutes.
-   - A large branch of 50 files or more: 1M to 1.4M tokens, and 7 to 9 minutes.
-   - `--model sonnet` uses about half the tokens of the default Opus and finishes sooner, with less depth.
+   - A small change of a few files: about 150k to 250k tokens, and 1 to 2 minutes.
+   - A medium branch of about 20 files: about 400k tokens, and 4 to 5 minutes.
+   - A large branch of 50 files or more: about 600k tokens, and about 10 minutes.
+   - A large diff uses more than a long file list. Size the estimate by the diff, not only the file count.
+   - `--model sonnet` uses fewer tokens and finishes sooner, with less depth.
 3. **Do not run it on unfinished work.** Check for signs that the feature is not done. Check `git status` for uncommitted changes. Look for a branch name, commit messages, or conversation that says WIP, "in progress", or "partial". Look for TODOs and failing tests in the change. If you see any, tell the user and ask whether to wait. If the user still wants the review, run it.
 4. **Clueless reviews committed code only.** Uncommitted changes are not in the review. If there are any, tell the user so they know what the review does not cover.
 
