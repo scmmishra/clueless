@@ -70,6 +70,15 @@ async function lookUp(source: UpdateCheckSource): Promise<Published> {
   return published;
 }
 
+// A command that fetched a value anyway, such as skill update, records it, so the next review does not compare
+// against a value cached before the change. The daily lookup keeps its schedule. Without a cache, the next check
+// fetches everything, so there is nothing to correct.
+export async function recordPublished(published: Published, cachePath: string = CACHE_PATH): Promise<void> {
+  const cache = await readCache(cachePath);
+  if (!cache) return;
+  await Bun.write(cachePath, JSON.stringify({ ...cache, ...published } satisfies Cache));
+}
+
 async function readCache(path: string): Promise<Cache | undefined> {
   try {
     const cache = (await Bun.file(path).json()) as Partial<Cache>;

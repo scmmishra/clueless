@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentSkillState } from "../src/skill.ts";
-import { checkForUpdates, type UpdateCheckSource } from "../src/update-check.ts";
+import { checkForUpdates, recordPublished, type UpdateCheckSource } from "../src/update-check.ts";
 
 let folder: string;
 let releaseCalls: number;
@@ -118,5 +118,22 @@ describe("checkForUpdates", () => {
       },
     });
     expect(await checkForUpdates(failing)).toEqual({ skills: [] });
+  });
+});
+
+describe("recordPublished", () => {
+  test("replaces a stale cached value without resetting the daily lookup", async () => {
+    await checkForUpdates(source({ skillSha: async () => "old" }));
+    const cachePath = join(folder, "update-check.json");
+    await recordPublished({ skillSha: "abc" }, cachePath);
+    expect(await Bun.file(cachePath).json()).toEqual({ checkedAt: 1_000_000_000, latest: "0.2.5", skillSha: "abc" });
+    expect((await checkForUpdates(source({ skillSha: async () => "old" }))).skills[0]?.status).toBe("current");
+    expect(releaseCalls).toBe(1);
+  });
+
+  test("writes nothing when there is no cache yet", async () => {
+    const cachePath = join(folder, "update-check.json");
+    await recordPublished({ latest: "0.2.9" }, cachePath);
+    expect(await Bun.file(cachePath).exists()).toBe(false);
   });
 });

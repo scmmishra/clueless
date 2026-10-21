@@ -21,7 +21,7 @@ import { AGENTS, agentSkillStates, fetchSkill, type AgentId } from "./skill.ts";
 import { runSkillInstall, runSkillRemove, runSkillStatus, runSkillUpdate } from "./skill-command.ts";
 import { upgrade } from "./upgrade.ts";
 import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
-import { checkForUpdates } from "./update-check.ts";
+import { checkForUpdates, recordPublished } from "./update-check.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
 import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
@@ -268,6 +268,10 @@ export async function runUpgrade(): Promise<void> {
     (skill) => skill.sha,
     () => undefined,
   );
+  await recordPublished({
+    latest: result.status === "latest" ? result.version : result.to,
+    ...(publishedSha ? { skillSha: publishedSha } : {}),
+  });
   writeNudge(skillNudge(await agentSkillStates(publishedSha), true));
 }
 

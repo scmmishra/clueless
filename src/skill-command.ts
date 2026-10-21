@@ -15,6 +15,7 @@ import {
   type SkillAgent,
   type SkillStatus,
 } from "./skill.ts";
+import { recordPublished } from "./update-check.ts";
 
 export type SkillCommandOptions = {
   // Acts on this agent only, without asking.
@@ -30,9 +31,16 @@ type Resolved = { agents: readonly SkillAgent[]; fetch: () => Promise<PublishedS
 function resolve(options: SkillCommandOptions): Resolved {
   return {
     agents: options.agent ? (options.agents ?? AGENTS).filter((agent) => agent.id === options.agent) : (options.agents ?? AGENTS),
-    fetch: options.fetch ?? (() => fetchSkill()),
+    fetch: options.fetch ?? fetchAndRecord,
     interactive: options.interactive ?? (process.stdin.isTTY === true && !options.agent),
   };
+}
+
+// The fresh SHA replaces the cached one, so the next review's nudge agrees with what these commands report.
+async function fetchAndRecord(): Promise<PublishedSkill> {
+  const skill = await fetchSkill();
+  await recordPublished({ skillSha: skill.sha });
+  return skill;
 }
 
 async function published(fetch: () => Promise<PublishedSkill>): Promise<PublishedSkill> {
