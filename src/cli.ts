@@ -17,15 +17,16 @@ import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
 import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
 import { runGh } from "./gh.ts";
-import { AGENTS, agentSkillStates, fetchSkill, listAgents, type AgentId } from "./skill.ts";
+import { AGENTS, agentSkillStates, fetchSkill, listAgents, type AgentId, type SkillAgent } from "./skill.ts";
 import {
   runSkillInstall,
   runSkillRemove,
   runSkillStatus,
   runSkillUpdate,
   updateInstalledSkills,
+  type SkillUpdate,
 } from "./skill-command.ts";
-import { upgrade } from "./upgrade.ts";
+import { upgrade, type UpgradeResult } from "./upgrade.ts";
 import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
 import { checkForUpdates, recordPublished } from "./update-check.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
@@ -263,26 +264,43 @@ function parseAgent(value: string): AgentId {
 export async function runUpgrade(): Promise<void> {
   // From source, process.execPath is Bun itself.
   if (!BUILD_INFO) throw new Error("This Clueless runs from source. Pull the repository to update it.");
-  const result = await upgrade({ current: packageJson.version, binaryPath: process.execPath });
-  process.stdout.write(
-    result.status === "latest"
-      ? `Clueless ${result.version} is the latest release.\n`
-      : `Upgraded Clueless ${result.from} to ${result.to}.\n`,
-  );
+  const view = new ProgressView();
+  view.title("clueless upgrade");
+  let result: UpgradeResult;
+  try {
+    result = await upgrade({ current: packageJson.version, binaryPath: process.execPath }, runGh, view.task.bind(view));
+  } catch (error) {
+    view.stop();
+    throw error;
+  }
   // The skill is published separately from releases, so it can be out of date either way. Installed copies are
-  // brought up to date. Agents without the skill only get a nudge.
-  const skill = await fetchSkill(runGh, SKILL_CHECK_TIMEOUT_MS).catch(() => undefined);
+  // brought up to date. Agents without the skill only get a nudge. A failure here never fails the upgrade.
+  const skill = await view
+    .task(
+      "skill",
+      "Agent skill",
+      async () => {
+        const published = await fetchSkill(runGh, SKILL_CHECK_TIMEOUT_MS);
+        return { published, ...(await updateInstalledSkills({ fetch: async () => published })) };
+      },
+      describeSkillUpdate,
+    )
+    .catch(() => undefined);
   await recordPublished({
     latest: result.status === "latest" ? result.version : result.to,
-    ...(skill ? { skillSha: skill.sha } : {}),
+    ...(skill ? { skillSha: skill.published.sha } : {}),
   });
-  if (skill) {
-    const { updated } = await updateInstalledSkills({ fetch: async () => skill }).catch(() => ({ updated: [] }));
-    if (updated.length > 0) {
-      process.stdout.write(`Updated the agent skill for ${listAgents(updated.map((agent) => agent.id))}.\n`);
-    }
-  }
-  writeNudge(skillNudge(await agentSkillStates(skill?.sha), true));
+  view.finish(result.status === "latest" ? `${result.version} is the latest release` : `upgraded ${result.from} to ${result.to}`);
+  writeNudge(skillNudge(await agentSkillStates(skill?.published.sha), true));
+}
+
+function describeSkillUpdate({ updated, current }: SkillUpdate): string {
+  const names = (agents: readonly SkillAgent[]) => listAgents(agents.map((agent) => agent.id));
+  const parts = [
+    ...(updated.length > 0 ? [`updated for ${names(updated)}`] : []),
+    ...(current.length > 0 ? [`up to date for ${names(current)}`] : []),
+  ];
+  return parts.length > 0 ? parts.join(" · ") : "not installed";
 }
 
 export type FeedbackOptions = { runs: string[]; dryRun: boolean; yes: boolean };

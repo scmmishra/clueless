@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { GhRunner } from "../src/gh.ts";
-import { RELEASE_ASSET, upgrade, type UpgradeTarget } from "../src/upgrade.ts";
+import { RELEASE_ASSET, upgrade, type UpgradeStep, type UpgradeTarget } from "../src/upgrade.ts";
 
 let folder: string;
 let target: UpgradeTarget;
@@ -51,5 +51,46 @@ describe("upgrade", () => {
     await expect(upgrade(target, gh)).rejects.toThrow("reports version 0.2.2, not 0.2.4");
     expect(await Bun.file(target.binaryPath).text()).toBe("old binary");
     expect(readdirSync(folder)).toEqual(["clueless"]);
+  });
+});
+
+describe("upgrade steps", () => {
+  // Records each step and how it ended, the way the progress view shows them.
+  function recorder() {
+    const steps: string[] = [];
+    const step: UpgradeStep = async (key, _label, run, describe) => {
+      try {
+        const result = await run();
+        steps.push(`${key}: ${describe?.(result) ?? "done"}`);
+        return result;
+      } catch (error) {
+        steps.push(`${key} failed`);
+        throw error;
+      }
+    };
+    return { steps, step };
+  }
+
+  test("reports each step of an upgrade", async () => {
+    const { steps, step } = recorder();
+    await upgrade(target, fakeGh("0.2.4").gh, step);
+    expect(steps).toEqual([
+      "release: 0.2.4",
+      `download: ${RELEASE_ASSET} · 0 MB`,
+      "verify: reports 0.2.4",
+      `install: ${target.binaryPath}`,
+    ]);
+  });
+
+  test("stops after the release step when there is nothing newer", async () => {
+    const { steps, step } = recorder();
+    await upgrade(target, fakeGh("0.2.3").gh, step);
+    expect(steps).toEqual(["release: 0.2.3 · you have it"]);
+  });
+
+  test("marks the step that failed", async () => {
+    const { steps, step } = recorder();
+    await expect(upgrade(target, fakeGh("0.2.4", "0.2.2").gh, step)).rejects.toThrow("reports version 0.2.2");
+    expect(steps).toEqual(["release: 0.2.4", `download: ${RELEASE_ASSET} · 0 MB`, "verify failed"]);
   });
 });

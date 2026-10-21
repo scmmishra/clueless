@@ -16,20 +16,51 @@ export type UpgradeResult =
   | { status: "latest"; version: string }
   | { status: "upgraded"; from: string; to: string };
 
+// Runs one named step of the upgrade. The CLI shows each step in its progress view. Describe turns the step's result
+// into the detail shown next to it.
+export type UpgradeStep = <T>(key: string, label: string, run: () => Promise<T>, describe?: (result: T) => string) => Promise<T>;
+
+const runQuietly: UpgradeStep = (_key, _label, run) => run();
+
 // Replaces the binary with the latest release. The download goes into a folder next to the binary first, so a failed
 // download leaves the installed binary in place, and the final rename stays on one file system.
-export async function upgrade(target: UpgradeTarget, gh: GhRunner = runGh): Promise<UpgradeResult> {
-  const latest = await latestVersion(gh);
-  if (Bun.semver.order(latest, target.current) <= 0) return { status: "latest", version: target.current };
+export async function upgrade(
+  target: UpgradeTarget,
+  gh: GhRunner = runGh,
+  step: UpgradeStep = runQuietly,
+): Promise<UpgradeResult> {
+  const newer = (version: string) => Bun.semver.order(version, target.current) > 0;
+  const latest = await step("release", "Latest release", () => latestVersion(gh), (version) =>
+    newer(version) ? version : `${version} · you have it`,
+  );
+  if (!newer(latest)) return { status: "latest", version: target.current };
 
   const folder = await mkdtemp(join(dirname(target.binaryPath), ".clueless-upgrade-"));
   try {
-    await gh(["release", "download", `v${latest}`, "-R", RELEASE_REPO, "-p", RELEASE_ASSET, "-D", folder]);
-    const download = join(folder, RELEASE_ASSET);
-    await chmod(download, 0o755);
-    const reported = await binaryVersion(download);
-    if (reported !== latest) throw new Error(`The downloaded binary reports version ${reported}, not ${latest}. Kept ${target.current}.`);
-    await rename(download, target.binaryPath);
+    const download = await step(
+      "download",
+      "Download",
+      async () => {
+        await gh(["release", "download", `v${latest}`, "-R", RELEASE_REPO, "-p", RELEASE_ASSET, "-D", folder]);
+        const path = join(folder, RELEASE_ASSET);
+        await chmod(path, 0o755);
+        return { path, bytes: Bun.file(path).size };
+      },
+      ({ bytes }) => `${RELEASE_ASSET} · ${Math.round(bytes / 1_000_000)} MB`,
+    );
+    await step(
+      "verify",
+      "Verify",
+      async () => {
+        const reported = await binaryVersion(download.path);
+        if (reported !== latest) {
+          throw new Error(`The downloaded binary reports version ${reported}, not ${latest}. Kept ${target.current}.`);
+        }
+        return reported;
+      },
+      (reported) => `reports ${reported}`,
+    );
+    await step("install", "Install", () => rename(download.path, target.binaryPath), () => target.binaryPath);
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
