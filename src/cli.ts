@@ -33,6 +33,7 @@ import {
   type AuthorDescription,
 } from "./pipeline/intent.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
+import { reviewWarnings } from "./pipeline/warnings.ts";
 import { findPullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
 import {
@@ -543,6 +544,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
     (result) =>
       `${result.refs.currentBranch} vs ${result.refs.baseBranch} · ${plural(result.changedFiles.length, "file")}`,
   );
+  for (const warning of await reviewWarnings(prepared)) view.note(warning);
   try {
     if (prepared.changedFiles.length === 0) {
       const { currentBranch, baseBranch } = prepared.refs;
