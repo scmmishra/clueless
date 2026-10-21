@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runSkillInstall, runSkillRemove, runSkillUpdate } from "../src/skill-command.ts";
+import { runSkillInstall, runSkillRemove, runSkillUpdate, updateInstalledSkills } from "../src/skill-command.ts";
 import { blobSha, skillPath, skillStatus, writeSkill, type PublishedSkill, type SkillAgent } from "../src/skill.ts";
 
 let folder: string;
@@ -67,5 +67,20 @@ describe("skill commands without a terminal", () => {
     await expect(runSkillRemove(options())).rejects.toThrow("Name the agent");
     await runSkillRemove(options({ agent: "claude" }));
     expect(existsSync(skillPath(claude))).toBe(false);
+  });
+});
+
+describe("updateInstalledSkills", () => {
+  test("updates out-of-date copies, leaves current ones, and does not install missing ones", async () => {
+    mkdirSync(codex.home);
+    await writeSkill(skillPath(claude), { text: "old", sha: blobSha("old") });
+    const first = await updateInstalledSkills(options());
+    expect(first.updated.map((agent) => agent.id)).toEqual(["claude"]);
+    expect(first.current).toEqual([]);
+    expect(await skillStatus(skillPath(claude), skill.sha)).toBe("current");
+    expect(existsSync(skillPath(codex))).toBe(false);
+    const second = await updateInstalledSkills(options());
+    expect(second.updated).toEqual([]);
+    expect(second.current.map((agent) => agent.id)).toEqual(["claude"]);
   });
 });

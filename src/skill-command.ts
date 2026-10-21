@@ -117,22 +117,37 @@ export async function runSkillInstall(options: SkillCommandOptions = {}): Promis
   finish(lines.length > 0 ? lines : ["Nothing installed."], interactive);
 }
 
-// Replaces every installed copy that differs from the published skill. There is nothing to choose.
-export async function runSkillUpdate(options: SkillCommandOptions = {}): Promise<void> {
+export type SkillUpdate = { updated: SkillAgent[]; current: SkillAgent[] };
+
+// Replaces every installed copy that differs from the published skill. Agents without the skill are left alone.
+export async function updateInstalledSkills(options: SkillCommandOptions = {}): Promise<SkillUpdate> {
   const { agents, fetch } = resolve(options);
   const skill = await published(fetch);
-  const installed = (await statusesOf(agents, skill.sha)).filter(({ status }) => status !== "missing");
-  if (installed.length === 0) throw new Error("The agent skill is not installed. Run clueless skill install.");
-  const lines: string[] = [];
-  for (const { agent, status } of installed) {
+  const result: SkillUpdate = { updated: [], current: [] };
+  for (const { agent, status } of await statusesOf(agents, skill.sha)) {
+    if (status === "missing") continue;
     if (status === "current") {
-      lines.push(`${agent.name}: already up to date.`);
+      result.current.push(agent);
       continue;
     }
     await writeSkill(skillPath(agent), skill);
-    lines.push(`${agent.name}: updated.`);
+    result.updated.push(agent);
   }
-  finish(lines, false);
+  return result;
+}
+
+// There is nothing to choose: every installed copy is brought up to date.
+export async function runSkillUpdate(options: SkillCommandOptions = {}): Promise<void> {
+  const { updated, current } = await updateInstalledSkills(options);
+  if (updated.length + current.length === 0) {
+    throw new Error("The agent skill is not installed. Run clueless skill install.");
+  }
+  finish(
+    resolve(options).agents.flatMap((agent) =>
+      updated.includes(agent) ? [`${agent.name}: updated.`] : current.includes(agent) ? [`${agent.name}: already up to date.`] : [],
+    ),
+    false,
+  );
 }
 
 // Removing is the destructive choice, so the picker starts with nothing selected, and without a terminal the agent

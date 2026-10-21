@@ -78,10 +78,14 @@ const STATUS_COMMAND: Partial<Record<SkillStatus, string>> = {
   outdated: "clueless skill update",
 };
 
-export function skillAdvice(status: "missing" | "outdated", agents: readonly AgentId[]): string {
+// "Claude Code", or "Claude Code and Codex".
+export function listAgents(agents: readonly AgentId[]): string {
   const names = agents.map(agentName);
-  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
-  return `The agent skill is ${STATUS_LABEL[status]} for ${list}. Run ${STATUS_COMMAND[status]}.`;
+  return names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
+}
+
+export function skillAdvice(status: "missing" | "outdated", agents: readonly AgentId[]): string {
+  return `The agent skill is ${STATUS_LABEL[status]} for ${listAgents(agents)}. Run ${STATUS_COMMAND[status]}.`;
 }
 
 export function skillStatusLine(state: AgentSkillState): string {

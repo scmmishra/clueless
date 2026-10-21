@@ -17,8 +17,14 @@ import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
 import { FEEDBACK_REPO, feedbackRun, findOpenIssue, postFeedback, renderComments } from "./feedback.ts";
 import { runGh } from "./gh.ts";
-import { AGENTS, agentSkillStates, fetchSkill, type AgentId } from "./skill.ts";
-import { runSkillInstall, runSkillRemove, runSkillStatus, runSkillUpdate } from "./skill-command.ts";
+import { AGENTS, agentSkillStates, fetchSkill, listAgents, type AgentId } from "./skill.ts";
+import {
+  runSkillInstall,
+  runSkillRemove,
+  runSkillStatus,
+  runSkillUpdate,
+  updateInstalledSkills,
+} from "./skill-command.ts";
 import { upgrade } from "./upgrade.ts";
 import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
 import { checkForUpdates, recordPublished } from "./update-check.ts";
@@ -263,16 +269,20 @@ export async function runUpgrade(): Promise<void> {
       ? `Clueless ${result.version} is the latest release.\n`
       : `Upgraded Clueless ${result.from} to ${result.to}.\n`,
   );
-  // The skill is published separately from releases, so it can be out of date either way.
-  const publishedSha = await fetchSkill(runGh, SKILL_CHECK_TIMEOUT_MS).then(
-    (skill) => skill.sha,
-    () => undefined,
-  );
+  // The skill is published separately from releases, so it can be out of date either way. Installed copies are
+  // brought up to date. Agents without the skill only get a nudge.
+  const skill = await fetchSkill(runGh, SKILL_CHECK_TIMEOUT_MS).catch(() => undefined);
   await recordPublished({
     latest: result.status === "latest" ? result.version : result.to,
-    ...(publishedSha ? { skillSha: publishedSha } : {}),
+    ...(skill ? { skillSha: skill.sha } : {}),
   });
-  writeNudge(skillNudge(await agentSkillStates(publishedSha), true));
+  if (skill) {
+    const { updated } = await updateInstalledSkills({ fetch: async () => skill }).catch(() => ({ updated: [] }));
+    if (updated.length > 0) {
+      process.stdout.write(`Updated the agent skill for ${listAgents(updated.map((agent) => agent.id))}.\n`);
+    }
+  }
+  writeNudge(skillNudge(await agentSkillStates(skill?.sha), true));
 }
 
 export type FeedbackOptions = { runs: string[]; dryRun: boolean; yes: boolean };
