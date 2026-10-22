@@ -74,6 +74,7 @@ describe("History", () => {
     run.recordSession(session("97", "shared prompt"));
     run.recordSession(session("brooks-lint", "shared prompt"));
     run.recordSession({ ...session("alternatives", "own prompt"), usage: undefined, error: "timed out after 900s" });
+    run.recordSession({ ...session("contracts", "shared prompt"), sessionId: "2f1c9a4e-session" });
     run.recordFindings({
       reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
       compile: {
@@ -111,6 +112,9 @@ describe("History", () => {
       cost_usd: null,
       error: "timed out after 900s",
     });
+    expect(db.query("SELECT name, session_id FROM sessions WHERE session_id IS NOT NULL").all()).toEqual([
+      { name: "contracts", session_id: "2f1c9a4e-session" },
+    ]);
     expect(db.query("SELECT reviewer_id FROM findings").get()).toEqual({ reviewer_id: "97" });
     expect(db.query("SELECT source_finding_ids FROM finding_groups").get()).toEqual({
       source_finding_ids: '["97-1"]',
@@ -129,12 +133,13 @@ describe("History", () => {
     old.run("ALTER TABLE runs DROP COLUMN name");
     old.run("ALTER TABLE runs DROP COLUMN clueless_version");
     old.run("ALTER TABLE runs DROP COLUMN only_reviewers");
+    old.run("ALTER TABLE sessions DROP COLUMN session_id");
     old.run("PRAGMA user_version = 1");
     old.close();
 
     const upgraded = History.open(path);
     const { db } = upgraded as unknown as { db: Database };
-    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 5 });
+    expect(db.query("PRAGMA user_version").get()).toEqual({ user_version: 6 });
     expect(db.query("SELECT COUNT(*) AS count FROM labels").get()).toEqual({ count: 0 });
     expect(db.query("SELECT id, synthesis FROM runs").all()).toEqual([{ id: run.id, synthesis: null }]);
     const { name } = db.query("SELECT name FROM runs").get() as { name: string };

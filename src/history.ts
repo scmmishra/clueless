@@ -20,7 +20,7 @@ import { IntentBriefSchema, type CompiledGroup, type Finding, type IntentBrief }
 export const HISTORY_PATH = join(homedir(), ".clueless", "history.sqlite");
 
 const CLUELESS_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 // Upgrades an older database. Key n moves a database from version n - 1 to version n.
 const MIGRATIONS: Record<number, (db: Database) => void> = {
   2: (db) => db.run("ALTER TABLE runs ADD COLUMN synthesis TEXT"),
@@ -54,6 +54,8 @@ const MIGRATIONS: Record<number, (db: Database) => void> = {
     db.run("ALTER TABLE labels ADD COLUMN posted_at TEXT");
     db.run("ALTER TABLE labels ADD COLUMN posted_url TEXT");
   },
+  // With --keep-sessions, the session ID finds the transcript of what a reviewer read.
+  6: (db) => db.run("ALTER TABLE sessions ADD COLUMN session_id TEXT"),
 };
 
 const RUN_NAME_INDEX = "CREATE UNIQUE INDEX index_runs_on_name ON runs (name)";
@@ -107,6 +109,7 @@ CREATE TABLE sessions (
   cost_usd REAL,
   model_usage TEXT,
   error TEXT,
+  session_id TEXT,
   PRIMARY KEY (run_id, name)
 );
 CREATE TABLE findings (
@@ -492,9 +495,9 @@ export class RunLog {
       this.db
         .query(
           `INSERT INTO sessions (run_id, name, model, effort, system_prompt_hash, prompt_hash, duration_ms, turns,
-             cost_usd, model_usage, error)
+             cost_usd, model_usage, error, session_id)
            VALUES ($runId, $name, $model, $effort, $systemPromptHash, $promptHash, $durationMs, $turns,
-             $costUsd, $modelUsage, $error)`,
+             $costUsd, $modelUsage, $error, $sessionId)`,
         )
         .run({
           runId: this.id,
@@ -508,6 +511,7 @@ export class RunLog {
           costUsd: stats.usage?.costUsd ?? null,
           modelUsage: json(stats.usage?.modelUsage),
           error: stats.error ?? null,
+          sessionId: stats.sessionId ?? null,
         });
     })();
   }

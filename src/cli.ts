@@ -86,6 +86,8 @@ export type ReviewOptions = {
   pullRequest?: number;
   // How many reviewers run at once. It changes timing only, not what reviewers see.
   concurrency?: number;
+  // Keeps each session's transcript in ~/.claude/projects, to see what the reviewers read.
+  keepSessions?: boolean;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -159,6 +161,7 @@ export function createProgram(
       parseConcurrency,
     )
     .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
+    .option("--keep-sessions", "keep each session's transcript in ~/.claude/projects, to see what the reviewers read")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)
     .option(
@@ -180,6 +183,7 @@ export function createProgram(
           reasoning?: EffortLevel;
           pr?: number;
           concurrency?: number;
+          keepSessions?: boolean;
         },
       ) => {
         if (flags.pr !== undefined && (currentBranch !== DEFAULT_CURRENT_BRANCH || baseBranch !== undefined)) {
@@ -197,6 +201,7 @@ export function createProgram(
           reasoning: flags.reasoning,
           pullRequest: flags.pr,
           concurrency: flags.concurrency,
+          keepSessions: flags.keepSessions,
         });
       },
     );
@@ -418,14 +423,16 @@ export function runLabel(options: LabelOptions): void {
 }
 
 async function sessionProfile(
-  debug: boolean,
+  options: ReviewOptions,
   view: ProgressView,
   onSessionEnd: (stats: SessionStats) => void,
 ): Promise<SessionProfile> {
-  if (!debug) return { ...DEFAULT_PROFILE, onSessionEnd };
+  const keepSessions = options.keepSessions;
+  if (keepSessions) view.note("Keeping session transcripts in ~/.claude/projects. History records each session's ID.");
+  if (!options.debug) return { ...DEFAULT_PROFILE, keepSessions, onSessionEnd };
   const effort = await lowestEffort(HAIKU_MODEL);
   view.note(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}. Not a real review.`);
-  return { model: HAIKU_MODEL, effort, onSessionEnd };
+  return { model: HAIKU_MODEL, effort, keepSessions, onSessionEnd };
 }
 
 // --model and --reasoning change only the reviewer sessions. The effort is always set, so the report can name it.
@@ -601,7 +608,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
   view.title("clueless review");
   await view.task("prerequisites", "Prerequisites", () => checkPrerequisites());
   recording.history = openHistory(view);
-  const profile = await sessionProfile(options.debug, view, (stats) => {
+  const profile = await sessionProfile(options, view, (stats) => {
     view.recordSession(stats);
     recordSafely(recording, view, () => recording.run?.recordSession(stats));
   });

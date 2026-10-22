@@ -37,6 +37,8 @@ export type SessionStats = {
   systemPrompt: string;
   prompt: string;
   durationMs: number;
+  // Names the transcript file when the profile keeps sessions. Absent when the session ended without a result.
+  sessionId?: string;
   // Absent when the session ended without a result, such as on a timeout.
   usage?: { turns: number; costUsd: number; modelUsage: Record<string, ModelUsage> };
   error?: string;
@@ -47,6 +49,8 @@ export type SessionProfile = {
   model: string;
   // Replaces each stage's effort. Null leaves effort unset, for models that do not support it.
   effort?: EffortLevel | null;
+  // Keeps each session's transcript in ~/.claude/projects. Sessions are not kept by default.
+  keepSessions?: boolean;
   onSessionEnd?: (stats: SessionStats) => void;
 };
 
@@ -136,7 +140,7 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
         permissionMode: "default",
         settingSources: [],
         strictMcpConfig: true,
-        persistSession: false,
+        persistSession: profile.keepSessions ?? false,
         maxTurns: input.limits.maxTurns,
         maxBudgetUsd: input.limits.maxBudgetUsd,
         outputFormat: { type: "json_schema", schema: outputSchema(input.schema) },
@@ -179,6 +183,7 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
       systemPrompt: input.systemPrompt,
       prompt: input.prompt,
       durationMs: Date.now() - startedAt,
+      sessionId: result?.session_id,
       usage: result && { turns: result.num_turns, costUsd: result.total_cost_usd, modelUsage: result.modelUsage },
       error,
     });

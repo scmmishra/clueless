@@ -137,6 +137,11 @@ describe("clueless review arguments", () => {
     await expect(parseReviewStrictly(["--concurrency", "13"])).rejects.toThrow("Give a whole number from 1 to 12.");
   });
 
+  test("keeps session transcripts only with --keep-sessions", async () => {
+    expect((await parseReview(["--keep-sessions"]))?.keepSessions).toBe(true);
+    expect((await parseReview([]))?.keepSessions).toBeUndefined();
+  });
+
   test("accepts both branches", async () => {
     expect(await parseReview(["feature", "develop"])).toEqual({
       currentBranch: "feature",
