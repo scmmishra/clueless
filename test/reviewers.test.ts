@@ -51,6 +51,13 @@ describe("shared review prompt", () => {
     }
   });
 
+  test("puts the change map after the diff and before the intent, and leaves it out when absent", () => {
+    const map = "## Change map\n\n- `AccountSid` (1 hit)";
+    const shared = sharedReviewPrompt(prepared, undefined, "+const added = 1;\n", map);
+    expect(shared).toContain(`</diff>\n\n${map}\n\nNo intent brief is available.`);
+    expect(sharedReviewPrompt(prepared, undefined, "+const added = 1;\n")).not.toContain("## Change map");
+  });
+
   test("leaves a diff that is too large in its file", () => {
     const change = describeChange(prepared, "x".repeat(MAX_INLINE_DIFF_CHARS + 1));
     expect(change).not.toContain("<diff>");

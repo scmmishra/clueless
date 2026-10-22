@@ -137,6 +137,11 @@ describe("clueless review arguments", () => {
     await expect(parseReviewStrictly(["--concurrency", "13"])).rejects.toThrow("Give a whole number from 1 to 12.");
   });
 
+  test("adds the change map only with --include-map", async () => {
+    expect((await parseReview(["--include-map"]))?.includeMap).toBe(true);
+    expect((await parseReview([]))?.includeMap).toBeUndefined();
+  });
+
   test("keeps session transcripts only with --keep-sessions", async () => {
     expect((await parseReview(["--keep-sessions"]))?.keepSessions).toBe(true);
     expect((await parseReview([]))?.keepSessions).toBeUndefined();
