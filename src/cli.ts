@@ -482,11 +482,11 @@ async function changeMapWithProgress(prepared: PreparedReview, view: ProgressVie
   view.start("change-map", "Change map");
   try {
     const map = await buildChangeMap(prepared);
-    if (map.names === 0) {
+    if (map.entries === 0) {
       view.succeed("change-map", "no outside uses found, so reviewers run without it");
       return undefined;
     }
-    view.succeed("change-map", `${plural(map.names, "name")} · ${(map.text.length / 1000).toFixed(1)} KB`);
+    view.succeed("change-map", `${map.entries} ${map.entries === 1 ? "entry" : "entries"} · ${(map.text.length / 1000).toFixed(1)} KB`);
     return map.text;
   } catch (error) {
     view.fail("change-map", `continuing without it: ${error instanceof Error ? error.message : String(error)}`);
