@@ -89,8 +89,6 @@ export type RunReviewersOptions = {
   profile?: SessionProfile;
   // Defaults to REVIEWER_CONCURRENCY.
   concurrency?: number;
-  // Code outside the diff that uses what the change touches. See change-map.ts.
-  changeMap?: string;
   onStart?: (reviewer: Reviewer) => void;
   onEnd?: (result: ReviewerResult) => void;
 };
@@ -146,18 +144,12 @@ async function designBlind(
 
 // The same text for every reviewer in a run, byte for byte, so the API caches it once and each reviewer reads it from
 // the cache. Everything that differs between reviewers goes in the first message instead.
-export function sharedReviewPrompt(
-  prepared: PreparedReview,
-  intent: IntentBrief | undefined,
-  diff: string,
-  changeMap?: string,
-): string {
+export function sharedReviewPrompt(prepared: PreparedReview, intent: IntentBrief | undefined, diff: string): string {
   const parts = [
     loadBasePrompt(),
     loadOutputContract(),
     loadWritingRules(),
     describeChange(prepared, diff),
-    ...(changeMap ? [changeMap] : []),
     describeIntent(intent),
   ];
   return `${parts.map((part) => part.trimEnd()).join("\n\n")}\n`;
@@ -217,7 +209,7 @@ export async function runReviewers(
 ): Promise<ReviewerResult[]> {
   const reviewers = options.reviewers ?? REVIEWERS;
   const diff = await Bun.file(join(prepared.snapshot.dir, DIFF_PATH)).text();
-  const sharedPrompt = sharedReviewPrompt(prepared, options.intent, diff, options.changeMap);
+  const sharedPrompt = sharedReviewPrompt(prepared, options.intent, diff);
   const first = reviewers.find((reviewer) => !reviewer.blindFirst);
   const { promise: cached, resolve: markCached } = Promise.withResolvers<void>();
   if (!first) markCached();

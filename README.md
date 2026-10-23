@@ -57,7 +57,6 @@ clueless review my-branch -o review.md
 - `--reasoning high` sets the specialists' effort: `low`, `medium`, `high`, `xhigh` or `max`. The default is `medium`.
 - `--only contracts,reuse` runs only those reviewers. It also takes a layer: `approach`, `generalists` or `specialists`. Use it to test part of the panel without paying for a full review.
 - `--concurrency 12` sets how many reviewers run at once, from 1 to 12. The default is 7. Higher is faster but more likely to hit rate limits, and lower helps when you do. It changes timing only, not the review.
-- `--include-map` gives the reviewers a change map before they start. It lists code outside the diff that calls what the change defines or removes, and code that uses the same Rails constants and `params` keys. It matches names with `git grep` and uses no model. In one test on a known defect, the map let Sonnet at high effort and Opus at low effort catch a defect they missed without it.
 - `--keep-sessions` keeps each session's transcript in `~/.claude/projects`, with every file the reviewers read and searched. The run's history records each session's ID, which is the transcript's file name.
 - A run reuses the intent brief of an earlier run on the same commit and PR description. `--fresh-intent` infers it again.
 - A full review uses from a few hundred thousand tokens on a small change to over a million on a large branch, and takes a few minutes.

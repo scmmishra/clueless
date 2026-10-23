@@ -39,7 +39,6 @@ import {
   intentPrompts,
   type AuthorDescription,
 } from "./pipeline/intent.ts";
-import { buildChangeMap } from "./pipeline/change-map.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { reviewWarnings } from "./pipeline/warnings.ts";
 import { fetchPullRequest, findPullRequest, type PullRequest } from "./pipeline/pull-request.ts";
@@ -89,8 +88,6 @@ export type ReviewOptions = {
   concurrency?: number;
   // Keeps each session's transcript in ~/.claude/projects, to see what the reviewers read.
   keepSessions?: boolean;
-  // Gives reviewers a change map: code outside the diff that uses what the change touches.
-  includeMap?: boolean;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -165,7 +162,6 @@ export function createProgram(
     )
     .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
     .option("--keep-sessions", "keep each session's transcript in ~/.claude/projects, to see what the reviewers read")
-    .option("--include-map", "give reviewers a map of code outside the diff that uses what the change touches")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)
     .option(
@@ -188,7 +184,6 @@ export function createProgram(
           pr?: number;
           concurrency?: number;
           keepSessions?: boolean;
-          includeMap?: boolean;
         },
       ) => {
         if (flags.pr !== undefined && (currentBranch !== DEFAULT_CURRENT_BRANCH || baseBranch !== undefined)) {
@@ -207,7 +202,6 @@ export function createProgram(
           pullRequest: flags.pr,
           concurrency: flags.concurrency,
           keepSessions: flags.keepSessions,
-          includeMap: flags.includeMap,
         });
       },
     );
@@ -477,23 +471,6 @@ function reviewerDetail(result: ReviewerResult): string {
   return result.status === "completed" ? plural(result.findings.length, "finding") : result.error;
 }
 
-// A failed or empty map does not stop the review. The reviewers then run without it.
-async function changeMapWithProgress(prepared: PreparedReview, view: ProgressView): Promise<string | undefined> {
-  view.start("change-map", "Change map");
-  try {
-    const map = await buildChangeMap(prepared);
-    if (map.entries === 0) {
-      view.succeed("change-map", "no outside uses found, so reviewers run without it");
-      return undefined;
-    }
-    view.succeed("change-map", `${map.entries} ${map.entries === 1 ? "entry" : "entries"} · ${(map.text.length / 1000).toFixed(1)} KB`);
-    return map.text;
-  } catch (error) {
-    view.fail("change-map", `continuing without it: ${error instanceof Error ? error.message : String(error)}`);
-    return undefined;
-  }
-}
-
 async function reviewWithBoard(
   prepared: PreparedReview,
   reviewers: readonly Reviewer[],
@@ -501,7 +478,6 @@ async function reviewWithBoard(
   profile: SessionProfile,
   view: ProgressView,
   concurrency: number | undefined,
-  changeMap: string | undefined,
 ): Promise<ReviewerResult[]> {
   view.beginBoard(
     `Review · ${formatModelEffort(profile.model, profile.effort)}`,
@@ -513,7 +489,6 @@ async function reviewWithBoard(
     intent,
     profile,
     concurrency,
-    changeMap,
     onStart: (reviewer) => view.start(reviewer.id, reviewer.id),
     onEnd: (result) =>
       result.status === "completed"
@@ -692,7 +667,6 @@ async function reviewAndReport(
   let intent: IntentBrief | undefined;
   let report: string | undefined;
   try {
-    const changeMap = options.includeMap ? await changeMapWithProgress(prepared, view) : undefined;
     let intentError: string | undefined;
     const description = await authorDescription(prepared, options, view, pullRequest);
     view.start("intent", "Intent");
@@ -713,7 +687,6 @@ async function reviewAndReport(
       reviewers,
       view,
       options.concurrency,
-      changeMap,
     );
     const compile = await compileWithProgress(reviewerResults, profile, view);
     recordSafely(recording, view, () => run?.recordFindings({ reviewerResults, compile }));
@@ -740,7 +713,7 @@ async function reviewAndReport(
       sessions: view.sessions,
       debug: options.debug,
       runName: run?.name,
-      reviewerSetup: [formatModelEffort(reviewers.model, reviewers.effort), ...(changeMap ? ["change map"] : [])].join(" · "),
+      reviewerSetup: formatModelEffort(reviewers.model, reviewers.effort),
       only: options.only?.map((reviewer) => reviewer.id),
     };
     report = renderReport(reportInput);
