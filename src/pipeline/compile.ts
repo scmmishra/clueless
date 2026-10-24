@@ -24,14 +24,18 @@ High means users or production feel it broadly. Examples are delays for other fe
 Medium means a contained problem. Examples are an error report for an expected event, an internal inconsistency, a link or field that nothing reads yet, and design that makes later changes costly.
 Low means a small cost to readers or maintainers.
 A clear error path is not high on that basis alone. A broad risk is not medium because it needs load to show.
+High also needs the consequence to be likely under ordinary conditions. Load is ordinary. An attacker who can reach the code is ordinary. Rare data, an unusual state, or another failure first is not.
+A consequence that needs such a condition is not high on that basis, unless the evidence shows the condition occurs.
 When unsure between two levels, compare how many users or accounts the consequence reaches.
 When two groups have a similar consequence, give the one more reviewers raised the higher priority.
+A group that one reviewer raised, with a consequence that rests on assumptions the reviewer could not check, gets a lower priority than a similar group that several reviewers raised.
 A group whose findings all have basis judgement gets a lower priority than a grounded group with a similar consequence.
 Write each summary as one plain sentence of at most 20 words that names the challenged decision.
 For each group, merge the source findings into one decision, one consequence and one tradeoff.
 Write evidence as a list with one bullet per distinct fact. Drop facts that repeat another bullet.
 Keep file and line references inside evidence when they support the point.
 Findings that name the same cause usually challenge the same decision. Group them and write the shared cause in cause.
+If a group's consequence depends on a failure that another group already covers, say so in its evidence and do not count that cost again.
 Exception: if one finding names a consequence different in kind from the others on the same decision, keep it in its own group.`;
 
 export type CompileResult = {
