@@ -1,6 +1,6 @@
 # Prompts
 
-Clueless runs twelve reviewers from one queue, at most seven at a time. One compile session then groups all their findings.
+Clueless runs thirteen reviewers from one queue, at most seven at a time. One compile session then groups all their findings.
 
 ## Reviewers
 
@@ -23,9 +23,10 @@ Specialists go deep on one concern:
 - `efficiency/` counts the queries, calls, and polling one request or job causes.
 - `intent-fit/` checks that the change does what the intent asks, and nothing beside it.
 - `reuse/` finds code the repo, its dependencies, or the platform already has.
-- `defensiveness/` judges guards, rescues, and error handling.
+- `defensiveness/` judges how the change handles failure: rescues, fallbacks, and where checks sit.
 - `contracts/` judges what the change exposes to other code, systems, and stored data.
-- `readability/` reports repeated departures from the repo's own style.
+- `readability/` reports repeated departures from the repo's own style, and names and comments that claim what the code does not do.
+- `slop/` finds code, tests, and config the change does not need, and leftovers the change made stale.
 
 The specialist prompts take their rules from an inventory of the review skills listed in `ACKNOWLEDGEMENTS.md`, with conflicts between the skills settled.
 

@@ -32,7 +32,7 @@ The skill is read from `main` on GitHub, so a skill fix needs no new release. `c
 
 1. Exports the branch and its merge base into read-only snapshots.
 2. States the change's intent, from the pull request or `--intent`.
-3. Runs twelve reviewers that overlap on purpose. Two judge the approach: one designs its own approach before comparing, and one runs a failure-mode pre-mortem. Three are broad: defects, design decay, and the health of the codebase around the change. Seven go deep on one concern: structure, efficiency, contracts, reuse, defensiveness, intent fit, and readability.
+3. Runs thirteen reviewers that overlap on purpose. Two judge the approach: one designs its own approach before comparing, and one runs a failure-mode pre-mortem. Three are broad: defects, design decay, and the health of the codebase around the change. Eight go deep on one concern: structure, efficiency, contracts, reuse, defensiveness, intent fit, readability, and slop.
 4. Groups their findings.
 5. Looks across the groups for one cause behind several of them, and for recommendations that conflict.
 6. Prints a Markdown report.

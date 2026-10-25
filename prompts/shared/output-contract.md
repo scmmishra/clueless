@@ -10,7 +10,7 @@ Fewer, stronger findings are better than many small ones. An empty findings list
 
 ## Tests
 
-Read tests but do not review them. Tests show intent and constraints. Findings target production code only.
+Read tests but do not review them, unless your guidance says you review tests. Tests show intent and constraints. Findings target production code only, with that one exception.
 
 You may cite a test as evidence for a production-code finding. Tests that existed on the base branch are stronger evidence of required behaviour than tests added on the reviewed branch.
 

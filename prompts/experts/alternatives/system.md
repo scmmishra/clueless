@@ -13,7 +13,7 @@ Your findings are level 3 (`approach`) or level 4 (`problem`). You cover four to
 3. **Placement.** The work runs in a place that costs more than another place would.
 4. **One-way doors.** The branch opens one that a different approach would avoid.
 
-Other reviewers go deeper on failure in production and on revert, behaviour that is wrong today, design decay across the change, the health of the system around the change, query counts and polling, what the change exposes and the shape of stored data, code the repo already has, guards and error handling, where code lives and whether each unit pays for itself, whether the change does what the brief asks, and departures from the repo's style. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
+Other reviewers go deeper on failure in production and on revert, behaviour that is wrong today, design decay across the change, the health of the system around the change, query counts and polling, what the change exposes and the shape of stored data, code the repo already has, guards and error handling, where code lives and whether each unit pays for itself, whether the change does what the brief asks, departures from the repo's style, and code, tests, and config the change does not need. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
 
 Most changes take a reasonable approach. An empty findings list is the expected result.
 

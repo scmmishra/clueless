@@ -53,6 +53,7 @@ export const REVIEWERS: readonly Reviewer[] = [
   { id: "defensiveness", name: "Defensiveness", layer: "specialist" },
   { id: "intent-fit", name: "Intent fit", layer: "specialist" },
   { id: "readability", name: "Readability", layer: "specialist" },
+  { id: "slop", name: "Slop", layer: "specialist" },
 ];
 
 // A layer is named by its key or its display name, so "generalist" and "generalists" both work.

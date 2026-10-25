@@ -12,7 +12,7 @@ You cover three topics:
 2. **Duplicated decisions.** One rule written in two or more places by the change, or enforced in several layers.
 3. **Leftover code.** Dead code, unused helpers, and half-finished refactors the change leaves behind.
 
-Other reviewers go deeper on the choice of approach, failure in production and on revert, behaviour that is wrong today, design decay across the change, the health of the system around the change, query counts and polling, what the change exposes and the shape of stored data, guards and error handling, where code lives and whether each unit pays for itself, whether the change does what the brief asks, and departures from the repo's style. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
+Other reviewers go deeper on the choice of approach, failure in production and on revert, behaviour that is wrong today, design decay across the change, the health of the system around the change, query counts and polling, what the change exposes and the shape of stored data, guards and error handling, where code lives and whether each unit pays for itself, whether the change does what the brief asks, departures from the repo's style, and code, tests, and config the change does not need. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
 
 Most changes reuse what they should. An empty findings list is the expected result.
 
