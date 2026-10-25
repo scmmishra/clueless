@@ -26,6 +26,20 @@ describe("alignColumns", () => {
     ]);
   });
 
+  test("right-aligns counts in the result column so the nouns line up", () => {
+    expect(
+      alignColumns([
+        ["14 findings", "", "129k tokens", "~$0.04", ""],
+        ["1 finding", "7 turns", "16.5k tokens", "~$0.01", "31s"],
+        ["running", "", "", "", "5s"],
+      ]),
+    ).toEqual([
+      "14 findings              129k tokens   ~$0.04",
+      " 1 finding    7 turns   16.5k tokens   ~$0.01   31s",
+      "running                                          5s",
+    ]);
+  });
+
   test("drops columns that are empty in every row, and returns rows without cells as empty", () => {
     expect(alignColumns([["running", "", "", "", "5s"], undefined])).toEqual(["running   5s", ""]);
   });

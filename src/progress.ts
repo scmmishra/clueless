@@ -342,8 +342,9 @@ export class ProgressView {
 // Pads each row's cells to the widest value in its column. A column that is empty in every row takes no space.
 // Rows without cells come back as empty strings.
 export function alignColumns(rows: readonly (readonly string[] | undefined)[]): string[] {
-  const widths = CELL_ALIGN.map((_, column) => Math.max(0, ...rows.map((row) => row?.[column]?.length ?? 0)));
-  return rows.map((row) => {
+  const aligned = rows.map((row) => row && alignCounts(rows, row));
+  const widths = CELL_ALIGN.map((_, column) => Math.max(0, ...aligned.map((row) => row?.[column]?.length ?? 0)));
+  return aligned.map((row) => {
     if (!row) return "";
     return widths
       .flatMap((width, column) => {
@@ -353,6 +354,18 @@ export function alignColumns(rows: readonly (readonly string[] | undefined)[]): 
       })
       .join(CELL_GAP)
       .trimEnd();
+  });
+}
+
+const COUNT = /^(\d+)( .*)$/;
+
+// A text column that starts with a count, such as "14 findings", right-aligns the count so the nouns line up.
+function alignCounts(rows: readonly (readonly string[] | undefined)[], row: readonly string[]): string[] {
+  return row.map((value, column) => {
+    const match = CELL_ALIGN[column] === "left" ? COUNT.exec(value) : null;
+    if (!match) return value;
+    const digits = Math.max(...rows.map((other) => COUNT.exec(other?.[column] ?? "")?.[1]?.length ?? 0));
+    return `${match[1]?.padStart(digits)}${match[2]}`;
   });
 }
 
