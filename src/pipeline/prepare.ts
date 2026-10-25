@@ -3,7 +3,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { git, GitError, gitSucceeds } from "../git.ts";
-import { classifyPath, isBinaryFile, type ExclusionReason } from "./exclusions.ts";
+import { classifyPath, isBinaryFile, isLockfile, type ExclusionReason } from "./exclusions.ts";
+import { findDependencyDirs } from "./sources.ts";
 
 export const DEFAULT_CURRENT_BRANCH = "HEAD";
 export const SNAPSHOT_DIR_PREFIX = "clueless-snapshot-";
@@ -65,6 +66,8 @@ export type PreparedReview = {
   changedFiles: ChangedFile[];
   excludedChangedFiles: ExcludedPath[];
   commits: Commit[];
+  // Installed dependency source that reviewers may read.
+  dependencyDirs: string[];
 };
 
 export async function findRepoRoot(cwd: string): Promise<string> {
@@ -186,7 +189,7 @@ export async function exportSnapshot(repoPath: string, commit: string): Promise<
         entry.mode === SYMLINK_MODE
           ? "symlink"
           : (classifyPath(entry.path) ?? ((await isBinaryFile(absolutePath)) ? "binary" : undefined));
-      if (!reason) continue;
+      if (!reason || isLockfile(entry.path)) continue;
       excludedPaths.push({ path: entry.path, reason });
       await rm(absolutePath, { force: true });
     }
@@ -298,6 +301,7 @@ export async function prepare(input: PrepareInput): Promise<PreparedReview> {
       changedFiles,
       excludedChangedFiles,
       commits: await listCommits(repoPath, refs),
+      dependencyDirs: await findDependencyDirs(repoPath),
     };
   } catch (error) {
     await removeSnapshot(snapshot);

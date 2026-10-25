@@ -12,6 +12,7 @@ import {
 } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type IntentBrief } from "../schema.ts";
 import { describeChange, describeIntent } from "./context.ts";
+import { describeSources, GIT_TOOLS, gitHistoryServer } from "./sources.ts";
 import { checkLocation } from "./locations.ts";
 import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
 
@@ -152,6 +153,7 @@ export function sharedReviewPrompt(prepared: PreparedReview, intent: IntentBrief
     loadOutputContract(),
     loadWritingRules(),
     describeChange(prepared, diff),
+    describeSources({ baseDir: prepared.baseSnapshot.dir, dependencyDirs: prepared.dependencyDirs }),
     describeIntent(intent),
   ];
   return `${parts.map((part) => part.trimEnd()).join("\n\n")}\n`;
@@ -191,6 +193,8 @@ export async function runReviewer(
     limits: REVIEWER_LIMITS,
     profile,
     readableDir: prepared.snapshot.dir,
+    alsoReadable: [prepared.baseSnapshot.dir, ...prepared.dependencyDirs],
+    extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS },
   });
   const findings = await Promise.all(
     output.findings.map(async (reviewerFinding, index) => {
