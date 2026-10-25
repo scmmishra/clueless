@@ -1,6 +1,6 @@
 {
   "name": "clueless",
-  "version": "0.2.13",
+  "version": "0.2.14",
   "description": "Code-review CLI that questions the implementation approach",
   "private": true,
   "type": "module",
