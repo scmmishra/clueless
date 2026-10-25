@@ -74,8 +74,9 @@ export function selectReviewers(names: readonly string[]): Reviewer[] {
   return REVIEWERS.filter((reviewer) => names.includes(reviewer.id) || layers.has(reviewer.layer));
 }
 
-// At most this many reviewers run at once by default, to stay under rate limits. --concurrency changes it.
-export const REVIEWER_CONCURRENCY = 7;
+// Every reviewer runs at once by default, so the run takes as long as its slowest reviewer. --concurrency lowers it
+// when a run hits rate limits.
+export const REVIEWER_CONCURRENCY = REVIEWERS.length;
 
 const BlindDesignSchema = z.object({ design: z.string().min(1) });
 

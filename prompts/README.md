@@ -1,6 +1,6 @@
 # Prompts
 
-Clueless runs thirteen reviewers from one queue, at most seven at a time. One compile session then groups all their findings.
+Clueless runs thirteen reviewers at once by default. One compile session then groups all their findings.
 
 ## Reviewers
 

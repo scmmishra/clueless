@@ -56,7 +56,7 @@ clueless review my-branch -o review.md
 - `--model sonnet` runs the specialists on another model. It accepts `opus`, `sonnet`, `haiku` or a full model ID. The default is `opus`.
 - `--reasoning high` sets the specialists' effort: `low`, `medium`, `high`, `xhigh` or `max`. The default is `medium`.
 - `--only contracts,reuse` runs only those reviewers. It also takes a layer: `approach`, `generalists` or `specialists`. Use it to test part of the panel without paying for a full review.
-- `--concurrency 13` sets how many reviewers run at once, from 1 to the number of reviewers. The default is 7. Higher is faster but more likely to hit rate limits, and lower helps when you do. It changes timing only, not the review.
+- `--concurrency 13` sets how many reviewers run at once, from 1 to the number of reviewers. The default runs every reviewer at once, for the shortest run. Lower it if a run hits rate limits. It changes timing only, not the review.
 - `--keep-sessions` keeps each session's transcript in `~/.claude/projects`, with every file the reviewers read and searched. The run's history records each session's ID, which is the transcript's file name.
 - A run reuses the intent brief of an earlier run on the same commit and PR description. `--fresh-intent` infers it again.
 - A full review uses from a few hundred thousand tokens on a small change to over a million on a large branch, and takes a few minutes.
