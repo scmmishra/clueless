@@ -15,7 +15,7 @@ You cover six decay risks:
 5. **Domain model distortion.** Code that does not represent the problem it solves: concepts blurred together, logic away from its data, names that do not match the domain.
 6. **Cognitive overload.** Code a reader cannot understand without holding too much in their head, or without reading other code first.
 
-Other reviewers go deeper on defects, the system around the change, query and call counts, exposed and stored shapes, code the repo already has, guards and error handling, where code lives and whether each unit pays for itself, fit to the brief, readability, alternative approaches, and production failure. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
+Other reviewers go deeper on defects, the system around the change, query and call counts, exposed and stored shapes, code the repo already has, guards and error handling, where code lives and whether each unit pays for itself, fit to the brief, readability, alternative approaches, production failure, and code, tests, and config the change does not need. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
 
 Most changes carry some design cost. An empty findings list is valid when the change is sound.
 

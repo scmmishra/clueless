@@ -15,7 +15,7 @@ You cover six topics:
 5. **Surprise.** Names, side effects, and patterns that behave differently from what a reader of this repo expects.
 6. **Speculative structure.** Layers, options, and extension points that no current case needs.
 
-Other reviewers go deeper on behaviour that is wrong today, the choice of approach, failure in production and on revert, design decay inside the diff, query counts and repeated work, exposed surface and stored data, code the repo already has, guards and error handling, where code lives and whether each unit pays for itself, fit to the intent, and style. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
+Other reviewers go deeper on behaviour that is wrong today, the choice of approach, failure in production and on revert, design decay inside the diff, query counts and repeated work, exposed surface and stored data, code the repo already has, guards and error handling, where code lives and whether each unit pays for itself, fit to the intent, style, and code, tests, and config the change does not need. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
 
 An empty findings list is valid when the change leaves the system around it in good shape.
 

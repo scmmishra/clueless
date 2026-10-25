@@ -82,9 +82,10 @@ Specialists are grouped in layers, each layer takes a look at the code at specif
 | `efficiency` | Counts the queries, calls and polling that one request or job causes, and long work that holds a shared queue or thread. |
 | `contracts` | Judges what the change exposes to other code and systems, and the shape of stored data. |
 | `reuse` | Finds code the repo, its dependencies or the platform already has, and calls that skip an existing entry point. |
-| `defensiveness` | Judges guards, rescues and error handling: unreachable checks and swallowed failures. |
+| `defensiveness` | Judges how the change handles failure: swallowed failures, scattered handling and boundary validation. |
 | `intent-fit` | Checks that the change does what the brief asks, and nothing beside it. |
-| `readability` | Reports repeated departures from the repo's own style. |
+| `readability` | Reports repeated departures from the repo's own style, and names and comments that claim what the code does not do. |
+| `slop` | Finds code, tests and config the change does not need, and leftovers the change made stale. Deletes only what has no current reason to exist. |
 
 
 ## When the run finishes

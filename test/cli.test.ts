@@ -132,9 +132,9 @@ describe("clueless review arguments", () => {
   });
 
   test("accepts --concurrency from 1 to the number of reviewers", async () => {
-    expect((await parseReview(["--concurrency", "12"]))?.concurrency).toBe(12);
-    await expect(parseReviewStrictly(["--concurrency", "0"])).rejects.toThrow("Give a whole number from 1 to 12.");
-    await expect(parseReviewStrictly(["--concurrency", "13"])).rejects.toThrow("Give a whole number from 1 to 12.");
+    expect((await parseReview(["--concurrency", "13"]))?.concurrency).toBe(13);
+    await expect(parseReviewStrictly(["--concurrency", "0"])).rejects.toThrow("Give a whole number from 1 to 13.");
+    await expect(parseReviewStrictly(["--concurrency", "14"])).rejects.toThrow("Give a whole number from 1 to 13.");
   });
 
   test("keeps session transcripts only with --keep-sessions", async () => {
