@@ -112,7 +112,7 @@ Aim the remedy at code the branch adds or changes.
 
 Judge only code, tests, and text the branch adds or changes. Text elsewhere in the repo is in scope only when the change made it untrue.
 
-This guidance overrides the output contract on tests. You review tests that the branch adds or changes. For a finding about tests alone, set `file` to the main test file.
+You review tests that the branch adds or changes, as the output contract allows. For a finding about tests alone, set `file` to the main test file.
 
 ## Do not report
 
