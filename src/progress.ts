@@ -36,13 +36,21 @@ export function countTokens(modelUsage: Record<string, ModelUsage>): number {
 
 type BoardStatus = "queued" | "running" | "done" | "failed";
 
+// A board row's fields, in column order: result, turns, tokens, cost and time. An empty field keeps its column.
+type Cells = [string, string, string, string, string];
+// The result reads as text. The numbers line up on their last digit.
+const CELL_ALIGN = ["left", "right", "right", "right", "right"] as const;
+const CELL_GAP = "   ";
+
 type BoardEntry = {
   label: string;
   // Tasks with a group are listed under a heading that totals the group.
   group?: string;
   status: BoardStatus;
   startedAt?: number;
-  detail?: string;
+  cells?: Cells;
+  // A failure's message, which follows the columns because it can be any length.
+  note?: string;
   // What a finished task produced, such as findings. Summed in its group's heading.
   count?: number;
 };
@@ -185,12 +193,14 @@ export class ProgressView {
     if (!entry) return false;
     entry.status = status;
     entry.count = count;
-    entry.detail = this.details(key, detail, entry.startedAt);
+    entry.cells = this.cells(key, status === "failed" ? "failed" : detail, entry.startedAt);
+    if (status === "failed") entry.note = detail;
     if (this.animated) {
       this.renderBoard();
     } else {
+      // Without redraws each task prints once, so there are no rows to line up with.
       const print = status === "done" ? log.success : log.error;
-      print(this.formatLine(entry.label, entry.detail), this.logOptions);
+      print(this.formatLine(entry.label, this.details(key, detail, entry.startedAt)), this.logOptions);
     }
     return true;
   }
@@ -201,31 +211,40 @@ export class ProgressView {
     const entries = [...board.entries.values()];
     const finished = entries.filter(isFinished).length;
     const guide = this.style("gray", "│");
-    const lines = [`${this.style("cyan", "◇")}  ${board.title} ${this.style("dim", `${finished}/${entries.length}`)}`];
+    // Headings and tasks share the columns, so every number sits under the one above it.
+    const rows: { head: string; cells?: Cells; note?: string }[] = [];
     let group: string | undefined;
     for (const entry of entries) {
       if (entry.group && entry.group !== group) {
         group = entry.group;
-        lines.push(`${guide}  ${this.groupLine(board, group)}`);
+        rows.push({ head: this.style("bold", group.padEnd(LABEL_WIDTH + 2)), cells: this.groupCells(board, group) });
       }
-      lines.push(`${guide}  ${this.boardSymbol(entry.status)} ${this.boardLine(entry)}`);
+      rows.push({ head: `${this.boardSymbol(entry.status)} ${this.boardLabel(entry)}`, ...this.boardCells(entry) });
     }
+    const columns = alignColumns(rows.map((row) => row.cells));
+    const lines = [`${this.style("cyan", "◇")}  ${board.title} ${this.style("dim", `${finished}/${entries.length}`)}`];
+    rows.forEach((row, index) => {
+      const detail = [columns[index], row.note].filter(Boolean).join(CELL_GAP);
+      lines.push(`${guide}  ${row.head} ${this.style("dim", detail)}`.trimEnd());
+    });
     logUpdateStderr(lines.join("\n"));
   }
 
-  // A group heading totals the tasks in the group that have finished.
-  private groupLine(board: Board, group: string): string {
+  // A group heading totals the tasks in the group that have finished. It has no turns or time.
+  private groupCells(board: Board, group: string): Cells | undefined {
     const done = [...board.entries].filter(([, entry]) => entry.group === group && isFinished(entry));
-    if (done.length === 0) return this.style("bold", group);
+    if (done.length === 0) return undefined;
     const count = done.reduce((sum, [, entry]) => sum + (entry.count ?? 0), 0);
     const stats = done.flatMap(([key]) => this.sessionStats(key));
     const tokens = stats.reduce((sum, entry) => sum + entry.tokens, 0);
     const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
-    const detail = [
-      ...(board.countNoun ? [plural(count, board.countNoun)] : []),
-      ...(stats.length > 0 ? [formatTokens(tokens), formatCost(costUsd)] : []),
-    ].join(" · ");
-    return `${this.style("bold", group.padEnd(LABEL_WIDTH + 2))} ${this.style("dim", detail)}`.trimEnd();
+    return [
+      board.countNoun ? plural(count, board.countNoun) : "",
+      "",
+      stats.length > 0 ? formatTokens(tokens) : "",
+      stats.length > 0 ? formatCost(costUsd) : "",
+      "",
+    ];
   }
 
   // A task may run several sessions, named "<key>" and "<key>:<step>".
@@ -246,29 +265,36 @@ export class ProgressView {
     }
   }
 
-  private boardLine(entry: BoardEntry): string {
-    switch (entry.status) {
-      case "queued":
-        return this.style("gray", entry.label);
-      case "running":
-        return this.formatLine(entry.label, `running · ${formatDuration(Date.now() - (entry.startedAt ?? Date.now()))}`);
-      default:
-        return this.formatLine(entry.label, entry.detail);
-    }
+  private boardLabel(entry: BoardEntry): string {
+    return entry.status === "queued" ? this.style("gray", entry.label.padEnd(LABEL_WIDTH)) : entry.label.padEnd(LABEL_WIDTH);
   }
 
-  private details(key: string, detail: string | undefined, startedAt: number | undefined): string {
+  private boardCells(entry: BoardEntry): { cells?: Cells; note?: string } {
+    if (entry.status === "queued") return {};
+    if (entry.status === "running") {
+      return { cells: ["running", "", "", "", formatDuration(Date.now() - (entry.startedAt ?? Date.now()))] };
+    }
+    return { cells: entry.cells, note: entry.note };
+  }
+
+  private cells(key: string, result: string | undefined, startedAt: number | undefined): Cells {
     const stats = this.sessionStats(key);
     const turns = stats.reduce((sum, entry) => sum + entry.turns, 0);
     const tokens = stats.reduce((sum, entry) => sum + entry.tokens, 0);
     const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
+    const hasStats = stats.length > 0;
     return [
-      detail,
-      ...(stats.length > 0 ? [`${turns} turns`, formatTokens(tokens), formatCost(costUsd)] : []),
-      ...(startedAt ? [formatDuration(Date.now() - startedAt)] : []),
-    ]
-      .filter(Boolean)
-      .join(" · ");
+      result ?? "",
+      hasStats ? plural(turns, "turn") : "",
+      hasStats ? formatTokens(tokens) : "",
+      hasStats ? formatCost(costUsd) : "",
+      startedAt ? formatDuration(Date.now() - startedAt) : "",
+    ];
+  }
+
+  private details(key: string, detail: string | undefined, startedAt: number | undefined): string {
+    const [, ...rest] = this.cells(key, detail, startedAt);
+    return [detail, ...rest].filter(Boolean).join(" · ");
   }
 
   private formatLine(label: string, detail?: string): string {
@@ -311,6 +337,23 @@ export class ProgressView {
   private style(format: Style, text: string): string {
     return styleText(format, text, { stream: this.output });
   }
+}
+
+// Pads each row's cells to the widest value in its column. A column that is empty in every row takes no space.
+// Rows without cells come back as empty strings.
+export function alignColumns(rows: readonly (readonly string[] | undefined)[]): string[] {
+  const widths = CELL_ALIGN.map((_, column) => Math.max(0, ...rows.map((row) => row?.[column]?.length ?? 0)));
+  return rows.map((row) => {
+    if (!row) return "";
+    return widths
+      .flatMap((width, column) => {
+        if (width === 0) return [];
+        const value = row[column] ?? "";
+        return [CELL_ALIGN[column] === "right" ? value.padStart(width) : value.padEnd(width)];
+      })
+      .join(CELL_GAP)
+      .trimEnd();
+  });
 }
 
 function isFinished(entry: BoardEntry): boolean {
