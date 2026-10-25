@@ -68,6 +68,11 @@ const SAFE_ENV_FILES = /^\.env\.(example|sample|template)$/;
 
 const BINARY_SNIFF_BYTES = 8000;
 
+// Lockfiles are left out of the diff but stay in the snapshot, so reviewers can read dependency versions.
+export function isLockfile(path: string): boolean {
+  return LOCKFILES.has(path.split("/").at(-1) ?? path);
+}
+
 export function classifyPath(path: string): ExclusionReason | undefined {
   const segments = path.split("/");
   const name = segments.at(-1) ?? path;

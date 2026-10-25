@@ -3,6 +3,7 @@ import {
   query,
   type CanUseTool,
   type EffortLevel,
+  type McpServerConfig,
   type ModelUsage,
   type Query,
   type SDKResultMessage,
@@ -66,6 +67,10 @@ export type SessionInput<T extends z.ZodType> = {
   profile?: SessionProfile;
   // Directory the session may read. Without it, the session gets no tools.
   readableDir?: string;
+  // Other directories the session may read, such as the merge base.
+  alsoReadable?: readonly string[];
+  // Tools the session may call besides the read-only file tools, and the servers that provide them.
+  extraTools?: { servers: Record<string, McpServerConfig>; names: readonly string[] };
   // Called once, when the model's first reply arrives. By then the API has cached the request's prompt.
   onFirstReply?: () => void;
 };
@@ -83,15 +88,19 @@ export function isInsideDir(dir: string, path: string): boolean {
   return offset === "" || (!offset.startsWith("..") && !isAbsolute(offset));
 }
 
-function readOnlyPermissions(dir: string): CanUseTool {
+function readOnlyPermissions(dir: string, alsoReadable: readonly string[], extraTools: readonly string[]): CanUseTool {
+  const dirs = [dir, ...alsoReadable];
   return async (toolName, input) => {
+    // Extra tools check their own input.
+    if (extraTools.includes(toolName)) return { behavior: "allow", updatedInput: input };
     if (!READ_ONLY_TOOLS.includes(toolName)) {
       return { behavior: "deny", message: `${toolName} is not available during review.` };
     }
     for (const key of PATH_INPUT_KEYS) {
       const value = input[key];
-      if (typeof value === "string" && !isInsideDir(dir, value)) {
-        return { behavior: "deny", message: "Only files inside the review snapshot can be read." };
+      // Relative paths resolve against the working directory, the first entry.
+      if (typeof value === "string" && !dirs.some((readable) => isInsideDir(readable, isAbsolute(value) ? value : resolve(dir, value)))) {
+        return { behavior: "deny", message: "Only the review snapshot and the sources listed in the prompt can be read." };
       }
     }
     return { behavior: "allow", updatedInput: input };
@@ -135,11 +144,15 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
         pathToClaudeCodeExecutable: claudeExecutable(),
         systemPrompt: input.systemPrompt,
         cwd: input.readableDir,
+        additionalDirectories: input.readableDir && input.alsoReadable ? [...input.alsoReadable] : undefined,
         tools,
-        canUseTool: input.readableDir ? readOnlyPermissions(input.readableDir) : undefined,
+        canUseTool: input.readableDir
+          ? readOnlyPermissions(input.readableDir, input.alsoReadable ?? [], input.extraTools?.names ?? [])
+          : undefined,
         permissionMode: "default",
         settingSources: [],
         strictMcpConfig: true,
+        mcpServers: input.readableDir ? input.extraTools?.servers : undefined,
         persistSession: profile.keepSessions ?? false,
         maxTurns: input.limits.maxTurns,
         maxBudgetUsd: input.limits.maxBudgetUsd,

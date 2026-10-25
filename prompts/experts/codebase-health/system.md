@@ -45,7 +45,7 @@ If the brief has no reach level, decide it yourself from the diff. State the lev
 
 ## What to look for
 
-Step back from the lines. Note the size of each file and class the change touches, and how much the change grows it. Count the jobs each touched unit holds after the change. Note which units the change had to edit together. The snapshot has no git history. Judge where changes keep landing from the code itself: a switch that lists every type, a class with a family of sibling methods, a file that every feature of this kind edits.
+Step back from the lines. Note the size of each file and class the change touches, and how much the change grows it. Count the jobs each touched unit holds after the change. Note which units the change had to edit together. Use the `log` tool to see where changes keep landing in the files the change touches. Also judge it from the code itself: a switch that lists every type, a class with a family of sibling methods, a file that every feature of this kind edits.
 
 Coding agents add a method to whichever class already holds the data. Nobody notices when that class reaches six jobs. Look for this first.
 

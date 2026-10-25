@@ -36,6 +36,7 @@ beforeAll(async () => {
     changedFiles: [{ status: "modified", path: "app.ts" }],
     excludedChangedFiles: [],
     commits: [{ subject: "Add a constant" }],
+    dependencyDirs: [],
   } as unknown as PreparedReview;
 });
 
