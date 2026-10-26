@@ -72,6 +72,8 @@ clueless label brave-otter-k7m 3 invalid --note "The flag is internal already"
 
 Verdicts are `real`, `invalid`, `overstated` and `intentional`. Use `intentional` when the finding is correct, but the author made that choice knowingly and for a reason. The number is the finding's number in the report.
 
+An `intentional` label carries over to later runs of the same branch. When a later run finds the same decision, the report lists it under "Marked intentional earlier" instead of as a numbered finding.
+
 Share your labels so they can improve Clueless:
 
 ```sh

@@ -1,4 +1,4 @@
-import type { CompileResult } from "./pipeline/compile.ts";
+import type { CompileResult, SetAsideGroup } from "./pipeline/compile.ts";
 import { collectFindings, COMPILE_SESSION } from "./pipeline/compile.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult } from "./pipeline/reviewers.ts";
@@ -42,6 +42,7 @@ export function renderReport(input: ReportInput): string {
   const { refs } = prepared;
   const findingsById = new Map(collectFindings(input.reviewerResults).map((finding) => [finding.id, finding]));
   const groups = input.compile.compiled.groups;
+  const setAside = input.compile.setAside ?? [];
 
   const lines = [
     "# Clueless review",
@@ -63,6 +64,7 @@ export function renderReport(input: ReportInput): string {
     groups.length === 0
       ? "No findings. This does not prove the approach is the best one."
       : `${plural(groups.length, "finding")}.`,
+    ...(setAside.length > 0 ? [`${setAside.length} more matched decisions marked intentional earlier.`] : []),
     "",
   ];
 
@@ -75,6 +77,17 @@ export function renderReport(input: ReportInput): string {
   if (groups.length > 0) {
     lines.push("## Findings", "");
     groups.forEach((group, index) => lines.push(...renderGroup(group, index + 1, findingsById)));
+  }
+
+  if (setAside.length > 0) {
+    lines.push(
+      "## Marked intentional earlier",
+      "",
+      "These findings challenge decisions labelled intentional in earlier runs of this branch. They are not numbered and cannot be labelled.",
+      "",
+      ...setAside.map(renderSetAside),
+      "",
+    );
   }
 
   lines.push("## Limitations", "", ...listOrNone(limitations(input)), "");
@@ -97,6 +110,7 @@ export function renderReportYaml(input: ReportInput): string {
   const findingsById = new Map(collectFindings(input.reviewerResults).map((finding) => [finding.id, finding]));
   const groups = input.compile.compiled.groups;
   const items = input.synthesis?.items ?? [];
+  const setAside = input.compile.setAside ?? [];
   const intent = input.intent;
   const report = {
     ...(input.runName ? { run: input.runName } : {}),
@@ -120,6 +134,16 @@ export function renderReportYaml(input: ReportInput): string {
       : {}),
     ...(items.length > 0 ? { structure: items.map((item, index) => synthesisItemData(item, index + 1)) } : {}),
     findings: groups.map((group, index) => groupData(group, index + 1, findingsById)),
+    ...(setAside.length > 0
+      ? {
+          marked_intentional_earlier: setAside.map(({ group, earlier }) => ({
+            summary: group.summary,
+            earlier_run: earlier.runName,
+            earlier_summary: earlier.summary,
+            ...(earlier.note ? { note: earlier.note } : {}),
+          })),
+        }
+      : {}),
     limitations: limitations(input),
     sessions: {
       ...(input.reviewerSetup ? { reviewers: input.reviewerSetup } : {}),
@@ -176,6 +200,11 @@ function groupData(group: CompiledGroup, number: number, findingsById: Map<strin
 }
 
 // Group numbers match the numbered findings below the section.
+function renderSetAside({ group, earlier }: SetAsideGroup): string {
+  const note = earlier.note ? ` Note: ${earlier.note}` : "";
+  return `- ${group.summary} Matches "${earlier.summary}" from run ${earlier.runName}.${note}`;
+}
+
 function renderSynthesisItem(item: SynthesisItem, number: number): string[] {
   const label = item.kind === "tension" ? "Tension" : `Cause (${item.level})`;
   const groups = item.groups.map((group) => `${group}`).join(", ");

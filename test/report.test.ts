@@ -125,6 +125,30 @@ describe("markdown report", () => {
   });
 });
 
+describe("findings marked intentional earlier", () => {
+  const setAside = {
+    group: { ...group, summary: "Keeps a second cache." },
+    earlier: { runName: "brave-otter-k7m", summary: "Adds a second cache.", decision: "Adds a custom cache.", note: "Deferred." },
+  };
+  const withSetAside = (): ReportInput => ({ ...input([]), compile: { compiled: { groups: [] }, setAside: [setAside] } });
+
+  test("lists them apart from the numbered findings, with the earlier run and note", () => {
+    const markdown = renderReport(withSetAside());
+    expect(markdown).toContain("1 more matched decisions marked intentional earlier.");
+    expect(markdown).toContain("## Marked intentional earlier");
+    expect(markdown).toContain('- Keeps a second cache. Matches "Adds a second cache." from run brave-otter-k7m. Note: Deferred.');
+    expect(markdown).not.toContain("## Findings");
+  });
+
+  test("writes them to their own YAML key", () => {
+    const yaml = Bun.YAML.parse(renderReportYaml(withSetAside())) as Record<string, any>;
+    expect(yaml.findings).toEqual([]);
+    expect(yaml.marked_intentional_earlier).toEqual([
+      { summary: "Keeps a second cache.", earlier_run: "brave-otter-k7m", earlier_summary: "Adds a second cache.", note: "Deferred." },
+    ]);
+  });
+});
+
 describe("yaml report", () => {
   const parse = (input: ReportInput) => Bun.YAML.parse(renderReportYaml(input)) as Record<string, any>;
 

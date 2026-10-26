@@ -258,6 +258,21 @@ describe("labels", () => {
     history.close();
   });
 
+  test("lists decisions labelled intentional on the same branch, once each, latest first", async () => {
+    const history = History.open(path);
+    const first = await runWithGroups(history);
+    const second = await runWithGroups(history);
+    history.label(first, 1, "intentional", "Deferred on purpose.");
+    history.label(first, 2, "real");
+    history.label(second, 1, "intentional", "Still deferred.");
+    expect(history.intentionalDecisions("/repo", "feature")).toEqual([
+      { runName: history.resolveRun(second).name, summary: "First.", decision: "A decision.", note: "Still deferred." },
+    ]);
+    expect(history.intentionalDecisions("/repo", "other-branch")).toEqual([]);
+    expect(history.intentionalDecisions("/elsewhere", "feature")).toEqual([]);
+    history.close();
+  });
+
   test("rejects a finding number the run does not have, and an unknown run", async () => {
     const history = History.open(path);
     const runId = await runWithGroups(history);

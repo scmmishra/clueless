@@ -29,7 +29,7 @@ import {
 import { upgrade, type UpgradeResult } from "./upgrade.ts";
 import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
 import { checkForUpdates, recordPublished } from "./update-check.ts";
-import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
+import { History, VERDICTS, type EarlierDecision, type RunLog, type Verdict } from "./history.ts";
 import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
 import {
@@ -503,11 +503,20 @@ async function compileWithProgress(
   reviewerResults: readonly ReviewerResult[],
   profile: SessionProfile,
   view: ProgressView,
+  intentional: readonly EarlierDecision[],
 ): Promise<CompileResult> {
   view.start(COMPILE_SESSION, "Compile");
-  const compile = await compileFindings(reviewerResults, { profile });
+  const compile = await compileFindings(reviewerResults, { profile, intentional });
+  const setAside = compile.setAside?.length ?? 0;
   if (compile.error) view.fail(COMPILE_SESSION, `findings left ungrouped: ${compile.error}`);
-  else view.succeed(COMPILE_SESSION, plural(compile.compiled.groups.length, "finding"));
+  else {
+    view.succeed(
+      COMPILE_SESSION,
+      [plural(compile.compiled.groups.length, "finding"), ...(setAside > 0 ? [`${setAside} marked intentional earlier`] : [])].join(
+        " · ",
+      ),
+    );
+  }
   return compile;
 }
 
@@ -688,7 +697,11 @@ async function reviewAndReport(
       view,
       options.concurrency,
     );
-    const compile = await compileWithProgress(reviewerResults, profile, view);
+    const intentional =
+      recordSafely(recording, view, () =>
+        recording.history?.intentionalDecisions(prepared.repoPath, prepared.refs.currentBranch),
+      ) ?? [];
+    const compile = await compileWithProgress(reviewerResults, profile, view, intentional);
     recordSafely(recording, view, () => run?.recordFindings({ reviewerResults, compile }));
     const synthesis = await synthesizeWithProgress(prepared, intent, compile, reviewerResults, profile, view);
 

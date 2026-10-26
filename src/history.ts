@@ -159,6 +159,12 @@ export type LabelledGroup = {
   note?: string;
 };
 
+// A decision labelled intentional in an earlier run on the same branch.
+export type EarlierDecision = { runName: string; summary: string; decision: string; note?: string };
+
+// Compile reads every earlier decision in its prompt, so the list stays short.
+const MAX_EARLIER_DECISIONS = 20;
+
 export type RunStart = {
   prepared: PreparedReview;
   model: string;
@@ -348,6 +354,34 @@ export class History {
         priority: row.priority,
         summary: row.summary,
         ...(row.verdict ? { verdict: row.verdict } : {}),
+        ...(row.note ? { note: row.note } : {}),
+      }));
+  }
+
+  // Groups labelled intentional in earlier runs on this branch, latest label first. A summary labelled in several runs
+  // appears once.
+  intentionalDecisions(repoPath: string, branch: string): EarlierDecision[] {
+    const rows = this.db
+      .query<
+        { runName: string; summary: string; data: string; note: string | null },
+        { repoPath: string; branch: string }
+      >(
+        `SELECT r.name AS runName, g.summary, g.data, l.note FROM labels l
+         JOIN runs r ON r.id = l.run_id
+         JOIN finding_groups g ON g.run_id = l.run_id
+           AND l.group_number = (SELECT COUNT(*) FROM finding_groups e WHERE e.run_id = g.run_id AND e.rowid <= g.rowid)
+         WHERE l.verdict = 'intentional' AND r.repo_path = $repoPath AND r.current_branch = $branch
+         ORDER BY l.labelled_at DESC, l.rowid DESC`,
+      )
+      .all({ repoPath, branch });
+    const seen = new Set<string>();
+    return rows
+      .filter((row) => !seen.has(row.summary) && Boolean(seen.add(row.summary)))
+      .slice(0, MAX_EARLIER_DECISIONS)
+      .map((row) => ({
+        runName: row.runName,
+        summary: row.summary,
+        decision: (JSON.parse(row.data) as { decision: string }).decision,
         ...(row.note ? { note: row.note } : {}),
       }));
   }

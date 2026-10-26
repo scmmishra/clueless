@@ -104,8 +104,9 @@ Do the checking yourself. Do not pass the report on unchecked. Give the highest-
 
 1. Start with the `## Structure` section if the report has one. These items name larger problems behind several findings. Give them the most space and the clearest emphasis. For each item, say the problem in plain words, which findings it explains, what would remain after the fix, and what you checked. If you found that part of it does not hold, say so.
 2. Then show the findings, highest priority first. Say which ones you checked and your verdict. Group findings that an item in Structure covers under that item.
-3. Say what the review did not cover: the Limitations section, a partial run, and uncommitted changes.
-4. Mention the run name, so the user can refer to the run later.
+3. If the report has a "Marked intentional earlier" section, mention it in one line. Check that each item matches the earlier decision. If an item is a new problem, show it to the user as a finding.
+4. Say what the review did not cover: the Limitations section, a partial run, and uncommitted changes.
+5. Mention the run name, so the user can refer to the run later.
 
 Do not change code because of a finding unless the user asks. Offer to. Always use a simple language to explain the issue, there's chance the user has not read any code you wrote and may be blind to the changes.
 
@@ -130,6 +131,7 @@ clueless label <run> <number> <verdict> --note "<why>"
 - Label only what you have checked. Leave a finding unlabelled when you could not decide.
 - A label is your judgement of the finding, not of how much the user likes it. A finding the user chooses not to act on can still be `real`.
 - Use `intentional` when the author made the choice knowingly and the reason holds. Examples are a trade-off documented in a comment, or work deliberately deferred. If the user simply decides not to fix a finding, it is still `real`.
+- An `intentional` label carries over to later runs of the same branch in the same repository. When a later run finds the same decision, the report lists it under "Marked intentional earlier", not as a numbered finding. Write the note so that a later reader understands the reason.
 
 When the user gives a verdict or a reason, record it as the note.
 

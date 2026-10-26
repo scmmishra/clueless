@@ -58,10 +58,6 @@ export const CompiledGroupSchema = z.object({
   contradictions: z.array(z.string().min(1)),
 });
 
-export const CompiledFindingsSchema = z.object({
-  groups: z.array(CompiledGroupSchema),
-});
-
 // A cause or tension that connects several compiled groups. Groups are the numbers the report shows.
 export const SynthesisItemSchema = z.object({
   kind: z.enum(["cause", "tension"]),
