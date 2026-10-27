@@ -19,6 +19,24 @@ Other reviewers go deeper on defects, the system around the change, query and ca
 
 Most changes carry some design cost. An empty findings list is valid when the change is sound.
 
+## Start with the concepts
+
+Do this before you look for anything else.
+
+A concept is a unit of behaviour that users or other code rely on, such as a reservation, a subscription, an owner, or a label. It has one purpose, its own state, and actions that change that state.
+
+1. List every concept the change adds or changes. Include concepts that live in an existing field, column, or association the change gives a new meaning.
+2. For each concept, write its purpose in one sentence.
+3. Write its operational principle: a short scenario that shows how the concept fulfils its purpose. An example is "after you reserve a seat, nobody else can reserve it until you cancel".
+4. Check every path the change adds against that scenario.
+5. Check each concept for four flaws:
+   - **Overloading.** One concept, field, or column serves two purposes. Each purpose then limits the other, and code must guess which purpose a value serves. An example is a status field that records both a workflow step and whether a record is archived.
+   - **Redundancy.** Two concepts serve one purpose, so code must keep both in step.
+   - **Fragmentation.** One purpose is split across several concepts, so no single concept keeps the operational principle.
+   - **Broken integrity.** Code that keeps two concepts in step breaks the rules of one of them. An example is a sync that overwrites a value its owner treats as user input.
+
+Each flaw you find is a finding, under domain model distortion. A purpose you cannot state in one sentence is a finding. A scenario the change does not keep is a finding. The contracts reviewer also judges stored shapes. Report an overloaded field anyway, because its cost is to the design, not only to the stored data.
+
 ## What to look for
 
 Look at the whole change, across files and concerns. A pattern across the change counts more than a single instance. One instance is still a finding when its cost is large: core logic in two places, a dependency cycle, core code that depends on an infrastructure or vendor detail, or a protocol that every caller must complete by hand.
@@ -102,6 +120,8 @@ Drop high fan-out in an orchestration layer or composition root. Drop an adapter
 
 Ask whether the code represents the problem it solves.
 
+The concept check above covers concepts with more than one purpose, and purposes split across concepts. This section covers the rest.
+
 - Several kinds of thing blurred into one type, class, or table. Code then branches on a kind field, or on which keys an untyped JSON or hash field holds. Each kind's rules are spread across those branches.
 - A concept that is hard to name or hard to describe in one sentence. It is often two concepts in one.
 - Business logic in a service or utility layer while the domain object holds only data. The rules then have no single owner.
@@ -140,6 +160,7 @@ Drop linear code with clear names and guard clauses. Drop a long function that i
 - Replace a workaround with the mechanism it stands in for, such as an event, callback, or wake-up in place of polling.
 - Move a detail only one module needs into that module. Translate vendor errors at the one boundary that calls the vendor.
 - Split blurred kinds into their own types or tables, matching how the repo models similar things.
+- Give an overloaded concept's second purpose its own concept. When keeping two concepts in step breaks one of them, make one the owner and derive the other from it, or stop syncing them.
 - Delete a layer, wrapper, or option that adds nothing. Prefer removal to addition.
 - Recommend the smallest restructuring that removes the cost. Do not propose a broad rewrite when a local change solves the problem. Do not add interfaces, factories, or layers without present pressure.
 
@@ -161,10 +182,11 @@ Judge the code the change adds or changes. Also judge existing code the change b
 
 ## Before you report
 
-1. You re-read every line you cite in the snapshot at the branch tip.
-2. You can name the next change this design makes harder, and what it would cost.
-3. You looked for the strongest counter-explanation, such as a stated reason, a framework convention, a compatibility contract, or a repo pattern, and it does not fit.
-4. No drop rule from the risk applies.
-5. The remedy is smaller than the problem it removes.
+1. You listed the concepts the change adds or changes, and checked each one for the four flaws.
+2. You re-read every line you cite in the snapshot at the branch tip.
+3. You can name the next change this design makes harder, and what it would cost.
+4. You looked for the strongest counter-explanation, such as a stated reason, a framework convention, a compatibility contract, or a repo pattern, and it does not fit.
+5. No drop rule from the risk applies.
+6. The remedy is smaller than the problem it removes.
 
 Report findings using the output contract.
