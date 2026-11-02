@@ -88,6 +88,8 @@ export type ReviewOptions = {
   concurrency?: number;
   // Keeps each session's transcript in ~/.claude/projects, to see what the reviewers read.
   keepSessions?: boolean;
+  // Skips the synthesis step. Many changes need no structural review.
+  skipSynthesis?: boolean;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -162,6 +164,7 @@ export function createProgram(
     )
     .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
     .option("--keep-sessions", "keep each session's transcript in ~/.claude/projects, to see what the reviewers read")
+    .option("--no-synthesis", "skip the synthesis step, which looks for larger problems behind several findings")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)
     .option(
@@ -184,6 +187,7 @@ export function createProgram(
           pr?: number;
           concurrency?: number;
           keepSessions?: boolean;
+          synthesis: boolean;
         },
       ) => {
         if (flags.pr !== undefined && (currentBranch !== DEFAULT_CURRENT_BRANCH || baseBranch !== undefined)) {
@@ -202,6 +206,7 @@ export function createProgram(
           pullRequest: flags.pr,
           concurrency: flags.concurrency,
           keepSessions: flags.keepSessions,
+          ...(flags.synthesis ? {} : { skipSynthesis: true }),
         });
       },
     );
@@ -690,7 +695,9 @@ async function reviewAndReport(
     );
     const compile = await compileWithProgress(reviewerResults, profile, view);
     recordSafely(recording, view, () => run?.recordFindings({ reviewerResults, compile }));
-    const synthesis = await synthesizeWithProgress(prepared, intent, compile, reviewerResults, profile, view);
+    const synthesis = options.skipSynthesis
+      ? undefined
+      : await synthesizeWithProgress(prepared, intent, compile, reviewerResults, profile, view);
 
     const failed = reviewerResults.filter((result) => result.status === "failed").length;
     view.finish(

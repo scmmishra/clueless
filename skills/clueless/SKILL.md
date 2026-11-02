@@ -52,6 +52,7 @@ Prefer the defaults: `clueless review <branch> -o review.md`.
 | `--only <names>` | Runs part of the panel, by reviewer name or layer. Only when the user asks. Say the review is partial. |
 | `--concurrency <n>` | Sets how many reviewers run at once. It changes timing, not results. Only when the user asks, for example after rate limit failures. |
 | `--fresh-intent` | Infers the intent brief again instead of reusing it. Only when the user asks. |
+| `--no-synthesis` | Skips the synthesis step, so the report has no structure section. Only when the user asks. |
 
 Do not use `--debug` for a real review. It runs on a small model and is only a test of the setup.
 

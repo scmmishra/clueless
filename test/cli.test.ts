@@ -142,6 +142,11 @@ describe("clueless review arguments", () => {
     expect((await parseReview([]))?.keepSessions).toBeUndefined();
   });
 
+  test("skips synthesis only with --no-synthesis", async () => {
+    expect((await parseReview(["--no-synthesis"]))?.skipSynthesis).toBe(true);
+    expect((await parseReview([]))?.skipSynthesis).toBeUndefined();
+  });
+
   test("accepts both branches", async () => {
     expect(await parseReview(["feature", "develop"])).toEqual({
       currentBranch: "feature",
