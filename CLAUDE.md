@@ -15,6 +15,7 @@ Clueless is a Bun and TypeScript CLI that reviews a committed git branch. It run
 - `src/cli.ts` holds the commands and the review flow.
 - `src/pipeline/` holds the steps in order: `prepare` (snapshots and diff), `intent`, `reviewers`, `compile`, `synthesis`. `sources.ts` holds what reviewers can read besides the snapshot.
 - `src/agent.ts` runs every model session. Reviewers get read-only tools, checked by `canUseTool`, and no user settings or MCP config.
+- `src/codex.ts` runs a session on the Codex CLI when the model is a Codex model ID. Its sandbox does not confine reads, and its sessions get no git history tools.
 - `src/history.ts` stores runs, sessions, findings, groups and labels in `~/.clueless/history.sqlite`.
 - `src/report.ts` renders the report. `src/progress.ts` draws the terminal board.
 - `prompts/` holds the reviewer prompts. `prompts/README.md` explains how a prompt is built.

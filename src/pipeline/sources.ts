@@ -46,6 +46,8 @@ async function gemDirs(repoPath: string): Promise<string[]> {
 export type SourcesInput = {
   baseDir: string;
   dependencyDirs: readonly string[];
+  // Codex sessions cannot use the in-process git history tools.
+  gitHistory: boolean;
 };
 
 // Tells reviewers where the extra sources are. Lockfiles are in the snapshot itself.
@@ -56,7 +58,11 @@ export function describeSources(input: SourcesInput): string {
     "Besides the snapshot, you can read these. All are read-only.",
     "",
     `- The merge base, the code before the change, at ${input.baseDir}. Read it to see what a changed or deleted file did before.`,
-    "- The history of the reviewed commit, through three tools. `log` lists the commits that touched a path, `blame` shows which commit last changed each line in a range, and `show` prints one commit. Commits after the reviewed commit are not available.",
+    ...(input.gitHistory
+      ? [
+          "- The history of the reviewed commit, through three tools. `log` lists the commits that touched a path, `blame` shows which commit last changed each line in a range, and `show` prints one commit. Commits after the reviewed commit are not available.",
+        ]
+      : []),
     "- Lockfiles, such as Gemfile.lock and package.json locks, are in the snapshot. They give the dependency versions the branch uses.",
     ...(input.dependencyDirs.length > 0
       ? [

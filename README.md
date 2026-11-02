@@ -54,15 +54,27 @@ clueless review my-branch -o review.md
 - `--intent "<text>"` replaces the pull request description.
 - `--debug` runs a cheap Haiku pass to test the setup.
 - `--model sonnet` runs the specialists on another model. It accepts `opus`, `sonnet`, `haiku` or a full model ID. The default is `opus`.
+- A Codex model ID for `--model`, one that starts with `gpt-` or `codex-`, runs every session on Codex instead of Claude. See [Reviewing with Codex](#reviewing-with-codex).
 - `--reasoning high` sets the specialists' effort: `low`, `medium`, `high`, `xhigh` or `max`. The default is `medium`.
 - `--only contracts,reuse` runs only those reviewers. It also takes a layer: `approach`, `generalists` or `specialists`. Use it to test part of the panel without paying for a full review.
 - `--concurrency 13` sets how many reviewers run at once, from 1 to the number of reviewers. The default runs every reviewer at once, for the shortest run. Lower it if a run hits rate limits. It changes timing only, not the review.
-- `--keep-sessions` keeps each session's transcript in `~/.claude/projects`, with every file the reviewers read and searched. The run's history records each session's ID, which is the transcript's file name.
+- `--keep-sessions` keeps each session's transcript in `~/.claude/projects`, or `~/.codex/sessions` for Codex, with every file the reviewers read and searched. The run's history records each session's ID, which is the transcript's file name.
 - `--no-synthesis` skips the synthesis step, which looks for larger problems behind several findings. Use it when the change needs no structural review.
 - A run reuses the intent brief of an earlier run on the same commit and PR description. `--fresh-intent` infers it again.
 - A full review uses from a few hundred thousand tokens on a small change to over a million on a large branch, and takes a few minutes.
 
 Every run is recorded in `~/.clueless/history.sqlite`.
+
+### Reviewing with Codex
+
+A Codex model ID for `--model` runs the intent, every reviewer, compile and synthesis on the Codex CLI. It needs `codex` on your PATH and logged in, and no Claude Code. Clueless runs Codex without your Codex config, rules or AGENTS.md files.
+
+A Codex review differs from a Claude review in four ways:
+
+- Codex's read-only sandbox blocks writes, not reads. A Codex reviewer can read files outside the review snapshot, such as later commits in your repository.
+- Codex reviewers get no git history tools.
+- Codex sessions have no turn or budget cap, only a time limit.
+- Codex reports tokens but no cost, so the report shows no cost.
 
 Record your verdict on a finding after you check it against the code. Labels let runs be compared later:
 

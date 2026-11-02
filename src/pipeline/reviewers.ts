@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
-import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
+import { DEFAULT_PROFILE, runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
+import { isCodexModel } from "../codex.ts";
 import { join } from "node:path";
 import {
   EXPERT_SYSTEM_FILE,
@@ -147,13 +148,18 @@ async function designBlind(
 
 // The same text for every reviewer in a run, byte for byte, so the API caches it once and each reviewer reads it from
 // the cache. Everything that differs between reviewers goes in the first message instead.
-export function sharedReviewPrompt(prepared: PreparedReview, intent: IntentBrief | undefined, diff: string): string {
+export function sharedReviewPrompt(
+  prepared: PreparedReview,
+  intent: IntentBrief | undefined,
+  diff: string,
+  gitHistory = true,
+): string {
   const parts = [
     loadBasePrompt(),
     loadOutputContract(),
     loadWritingRules(),
     describeChange(prepared, diff),
-    describeSources({ baseDir: prepared.baseSnapshot.dir, dependencyDirs: prepared.dependencyDirs }),
+    describeSources({ baseDir: prepared.baseSnapshot.dir, dependencyDirs: prepared.dependencyDirs, gitHistory }),
     describeIntent(intent),
   ];
   return `${parts.map((part) => part.trimEnd()).join("\n\n")}\n`;
@@ -164,6 +170,11 @@ export function reviewRequest(reviewer: Reviewer, design: string | undefined): s
     ? [loadExpertFile(reviewer.id, "turn-2.md"), "", "## Your turn 1 design", "", design]
     : [`Review the change described in the system prompt as the ${reviewer.name} reviewer.`];
   return [loadExpertFile(reviewer.id, EXPERT_SYSTEM_FILE).trimEnd(), "", ...opening].join("\n");
+}
+
+// The git history tools run in process, which only Claude sessions support.
+function hasGitHistory(profile: SessionProfile | undefined): boolean {
+  return !isCodexModel((profile ?? DEFAULT_PROFILE).model);
 }
 
 export type ReviewerSession = {
@@ -181,6 +192,7 @@ export async function runReviewer(
   session: ReviewerSession,
 ): Promise<ReviewerResult> {
   const { intent, profile } = session;
+  const gitHistory = hasGitHistory(profile);
   const design = reviewer.blindFirst ? await designBlind(reviewer, prepared, intent, profile) : undefined;
   await session.cached;
   const { output } = await runSession({
@@ -194,7 +206,9 @@ export async function runReviewer(
     profile,
     readableDir: prepared.snapshot.dir,
     alsoReadable: [prepared.baseSnapshot.dir, ...prepared.dependencyDirs],
-    extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS },
+    ...(gitHistory
+      ? { extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS } }
+      : {}),
   });
   const findings = await Promise.all(
     output.findings.map(async (reviewerFinding, index) => {
@@ -215,7 +229,7 @@ export async function runReviewers(
 ): Promise<ReviewerResult[]> {
   const reviewers = options.reviewers ?? REVIEWERS;
   const diff = await Bun.file(join(prepared.snapshot.dir, DIFF_PATH)).text();
-  const sharedPrompt = sharedReviewPrompt(prepared, options.intent, diff);
+  const sharedPrompt = sharedReviewPrompt(prepared, options.intent, diff, hasGitHistory(options.profile));
   const first = reviewers.find((reviewer) => !reviewer.blindFirst);
   const { promise: cached, resolve: markCached } = Promise.withResolvers<void>();
   if (!first) markCached();

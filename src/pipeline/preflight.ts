@@ -1,5 +1,6 @@
 import { claudeExecutable, withIdleSession } from "../agent.ts";
 import { BUILD_INFO } from "../build-info.ts";
+import { codexExecutable, codexLoggedIn } from "../codex.ts";
 
 export type Prerequisite = {
   name: string;
@@ -34,12 +35,14 @@ async function claudeLoggedIn(): Promise<boolean> {
   }
 }
 
+const GIT: Prerequisite = {
+  name: "Git",
+  fix: "Install Git and make sure `git` is on your PATH.",
+  check: gitInstalled,
+};
+
 export const PHASE_ONE_PREREQUISITES: readonly Prerequisite[] = [
-  {
-    name: "Git",
-    fix: "Install Git and make sure `git` is on your PATH.",
-    check: gitInstalled,
-  },
+  GIT,
   // Only the compiled binary depends on an installed Claude Code.
   ...(BUILD_INFO
     ? [
@@ -54,6 +57,21 @@ export const PHASE_ONE_PREREQUISITES: readonly Prerequisite[] = [
     name: "Claude Code login",
     fix: "Run `claude` once and log in, or set ANTHROPIC_API_KEY.",
     check: claudeLoggedIn,
+  },
+];
+
+// A review on a Codex model runs every session on Codex, so it needs no Claude Code.
+export const CODEX_PREREQUISITES: readonly Prerequisite[] = [
+  GIT,
+  {
+    name: "Codex",
+    fix: "Install Codex and make sure `codex` is on your PATH.",
+    check: async () => codexExecutable() !== undefined,
+  },
+  {
+    name: "Codex login",
+    fix: "Run `codex login`.",
+    check: codexLoggedIn,
   },
 ];
 

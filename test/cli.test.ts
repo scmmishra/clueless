@@ -63,6 +63,7 @@ describe("clueless review arguments", () => {
   test("maps --model short names to model IDs and keeps full IDs", async () => {
     expect((await parseReview(["--model", "sonnet"]))?.model).toBe(SONNET_MODEL);
     expect((await parseReview(["--model", "claude-opus-5-5"]))?.model).toBe("claude-opus-5-5");
+    expect((await parseReview(["--model", "gpt-test-codex"]))?.model).toBe("gpt-test-codex");
   });
 
   test("rejects an unknown --model", async () => {

@@ -44,7 +44,7 @@ function session(name: string, systemPrompt: string) {
     systemPrompt,
     prompt: "Review the change.",
     durationMs: 1000,
-    usage: { turns: 3, costUsd: 0.01, modelUsage: {} },
+    usage: { turns: 3, tokens: 1000, costUsd: 0.01, modelUsage: {} },
   };
 }
 

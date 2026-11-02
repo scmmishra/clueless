@@ -11,6 +11,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { BUILD_INFO } from "./build-info.ts";
+import { isCodexModel, runCodexSession } from "./codex.ts";
 
 export const OPUS_MODEL = "claude-opus-5-5";
 export const SONNET_MODEL = "claude-sonnet-5-5";
@@ -40,8 +41,9 @@ export type SessionStats = {
   durationMs: number;
   // Names the transcript file when the profile keeps sessions. Absent when the session ended without a result.
   sessionId?: string;
-  // Absent when the session ended without a result, such as on a timeout.
-  usage?: { turns: number; costUsd: number; modelUsage: Record<string, ModelUsage> };
+  // Absent when the session ended without a result, such as on a timeout. Codex reports no cost, so costUsd is absent
+  // on its sessions. modelUsage is the engine's own usage record, kept for history.
+  usage?: { turns: number; tokens: number; costUsd?: number; modelUsage: Record<string, unknown> };
   error?: string;
 };
 
@@ -50,7 +52,7 @@ export type SessionProfile = {
   model: string;
   // Replaces each stage's effort. Null leaves effort unset, for models that do not support it.
   effort?: EffortLevel | null;
-  // Keeps each session's transcript in ~/.claude/projects. Sessions are not kept by default.
+  // Keeps each session's transcript in ~/.claude/projects, or ~/.codex/sessions for Codex. Not kept by default.
   keepSessions?: boolean;
   onSessionEnd?: (stats: SessionStats) => void;
 };
@@ -77,7 +79,8 @@ export type SessionInput<T extends z.ZodType> = {
 
 export type SessionResult<T> = {
   output: T;
-  costUsd: number;
+  // Absent on Codex sessions.
+  costUsd?: number;
   durationMs: number;
 };
 
@@ -125,9 +128,19 @@ function sessionEffort(input: SessionInput<z.ZodType>): EffortLevel | undefined 
   return override ?? input.effort;
 }
 
+// Cache reads resend the same prompt prefix on every turn, so they are left out.
+export function countTokens(modelUsage: Record<string, ModelUsage>): number {
+  return Object.values(modelUsage).reduce(
+    (sum, usage) => sum + usage.inputTokens + usage.cacheCreationInputTokens + usage.outputTokens,
+    0,
+  );
+}
+
+// A Codex model ID sends the session to the Codex CLI. See src/codex.ts.
 export async function runSession<T extends z.ZodType>(input: SessionInput<T>): Promise<SessionResult<z.infer<T>>> {
   const profile = input.profile ?? DEFAULT_PROFILE;
   const effort = sessionEffort(input);
+  if (isCodexModel(profile.model)) return runCodexSession(input, profile, effort);
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), input.limits.timeoutMs);
   const tools = input.readableDir ? READ_ONLY_TOOLS : [];
@@ -197,7 +210,12 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
       prompt: input.prompt,
       durationMs: Date.now() - startedAt,
       sessionId: result?.session_id,
-      usage: result && { turns: result.num_turns, costUsd: result.total_cost_usd, modelUsage: result.modelUsage },
+      usage: result && {
+        turns: result.num_turns,
+        tokens: countTokens(result.modelUsage),
+        costUsd: result.total_cost_usd,
+        modelUsage: result.modelUsage,
+      },
       error,
     });
   }

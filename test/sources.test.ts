@@ -27,10 +27,15 @@ describe("isLockfile", () => {
 
 describe("describeSources", () => {
   test("names the merge base and lists dependency folders only when there are some", () => {
-    const without = describeSources({ baseDir: "/tmp/base", dependencyDirs: [] });
+    const without = describeSources({ baseDir: "/tmp/base", dependencyDirs: [], gitHistory: true });
     expect(without).toContain("/tmp/base");
     expect(without).not.toContain("Installed dependency source");
-    const withDirs = describeSources({ baseDir: "/tmp/base", dependencyDirs: ["/gems/gems"] });
+    const withDirs = describeSources({ baseDir: "/tmp/base", dependencyDirs: ["/gems/gems"], gitHistory: true });
     expect(withDirs).toContain("Installed dependency source: /gems/gems.");
+  });
+
+  test("leaves out the git history tools when the session cannot use them", () => {
+    expect(describeSources({ baseDir: "/tmp/base", dependencyDirs: [], gitHistory: true })).toContain("`blame`");
+    expect(describeSources({ baseDir: "/tmp/base", dependencyDirs: [], gitHistory: false })).not.toContain("`blame`");
   });
 });

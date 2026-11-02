@@ -21,6 +21,16 @@ export function formatTokens(count: number): string {
   return `${Number((count / unit.size).toFixed(1))}${unit.suffix} tokens`;
 }
 
+// Undefined when any entry has no cost, such as a Codex session.
+export function sumCosts(entries: readonly { costUsd?: number }[]): number | undefined {
+  let total = 0;
+  for (const entry of entries) {
+    if (entry.costUsd === undefined) return undefined;
+    total += entry.costUsd;
+  }
+  return total;
+}
+
 // Costs come from Claude Code and are estimates, not billing figures.
 export function formatCost(usd: number): string {
   return `~$${usd.toFixed(2)}`;

@@ -1,9 +1,8 @@
 import { styleText } from "node:util";
 import { intro, log, outro, spinner, type SpinnerResult } from "@clack/prompts";
 import { logUpdateStderr } from "log-update";
-import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { SessionStats } from "./agent.ts";
-import { formatCost, formatTokens, plural } from "./format.ts";
+import { formatCost, formatTokens, plural, sumCosts } from "./format.ts";
 
 type Style = Parameters<typeof styleText>[0];
 
@@ -18,21 +17,13 @@ export function formatDuration(ms: number): string {
   return `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
 }
 
-// The cost of one session that returned a result.
+// The cost of one session that returned a result. Codex sessions report no cost.
 export type SessionCost = {
   name: string;
   turns: number;
   tokens: number;
-  costUsd: number;
+  costUsd?: number;
 };
-
-// Cache reads resend the same prompt prefix on every turn, so they are left out.
-export function countTokens(modelUsage: Record<string, ModelUsage>): number {
-  return Object.values(modelUsage).reduce(
-    (sum, usage) => sum + usage.inputTokens + usage.cacheCreationInputTokens + usage.outputTokens,
-    0,
-  );
-}
 
 type BoardStatus = "queued" | "running" | "done" | "failed";
 
@@ -73,15 +64,15 @@ export class ProgressView {
   private readonly startedAt = Date.now();
   private readonly running = new Map<string, { label: string; startedAt: number }>();
   private readonly stats = new Map<string, SessionCost>();
-  private totalCostUsd = 0;
   private totalTokens = 0;
   private activeSpinner: SpinnerResult | undefined;
   private board: Board | undefined;
   private frame = 0;
   private boardTimer: ReturnType<typeof setInterval> | undefined;
 
-  get costUsd(): number {
-    return this.totalCostUsd;
+  // Undefined when a session reported no cost, so a partial sum is never shown as the total.
+  get costUsd(): number | undefined {
+    return sumCosts(this.sessions);
   }
 
   get tokens(): number {
@@ -103,9 +94,8 @@ export class ProgressView {
   // A session that ended without a result reports no cost.
   recordSession(stats: SessionStats): void {
     if (!stats.usage) return;
-    const tokens = countTokens(stats.usage.modelUsage);
-    this.stats.set(stats.name, { name: stats.name, turns: stats.usage.turns, tokens, costUsd: stats.usage.costUsd });
-    this.totalCostUsd += stats.usage.costUsd;
+    const { turns, tokens, costUsd } = stats.usage;
+    this.stats.set(stats.name, { name: stats.name, turns, tokens, costUsd });
     this.totalTokens += tokens;
   }
 
@@ -237,12 +227,12 @@ export class ProgressView {
     const count = done.reduce((sum, [, entry]) => sum + (entry.count ?? 0), 0);
     const stats = done.flatMap(([key]) => this.sessionStats(key));
     const tokens = stats.reduce((sum, entry) => sum + entry.tokens, 0);
-    const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
+    const costUsd = sumCosts(stats);
     return [
       board.countNoun ? plural(count, board.countNoun) : "",
       "",
       stats.length > 0 ? formatTokens(tokens) : "",
-      stats.length > 0 ? formatCost(costUsd) : "",
+      stats.length > 0 && costUsd !== undefined ? formatCost(costUsd) : "",
       "",
     ];
   }
@@ -281,13 +271,13 @@ export class ProgressView {
     const stats = this.sessionStats(key);
     const turns = stats.reduce((sum, entry) => sum + entry.turns, 0);
     const tokens = stats.reduce((sum, entry) => sum + entry.tokens, 0);
-    const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
+    const costUsd = sumCosts(stats);
     const hasStats = stats.length > 0;
     return [
       result ?? "",
       hasStats ? plural(turns, "turn") : "",
       hasStats ? formatTokens(tokens) : "",
-      hasStats ? formatCost(costUsd) : "",
+      hasStats && costUsd !== undefined ? formatCost(costUsd) : "",
       startedAt ? formatDuration(Date.now() - startedAt) : "",
     ];
   }

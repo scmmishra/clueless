@@ -203,7 +203,8 @@ export type RunEnd = {
   error?: string;
   intent?: IntentBrief;
   synthesis?: SynthesisResult;
-  costUsd: number;
+  // Absent when a session reported no cost, such as a Codex session.
+  costUsd?: number;
   report?: string;
 };
 
@@ -562,7 +563,7 @@ export class RunLog {
         status: end.status,
         error: end.error ?? null,
         intent: json(end.intent),
-        costUsd: end.costUsd,
+        costUsd: end.costUsd ?? null,
         report: end.report ?? null,
         synthesis: json(end.synthesis),
       });

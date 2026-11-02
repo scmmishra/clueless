@@ -39,7 +39,8 @@ import {
   intentPrompts,
   type AuthorDescription,
 } from "./pipeline/intent.ts";
-import { checkPrerequisites } from "./pipeline/preflight.ts";
+import { checkPrerequisites, CODEX_PREREQUISITES } from "./pipeline/preflight.ts";
+import { isCodexModel } from "./codex.ts";
 import { reviewWarnings } from "./pipeline/warnings.ts";
 import { fetchPullRequest, findPullRequest, type PullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
@@ -79,7 +80,8 @@ export type ReviewOptions = {
   freshIntent?: boolean;
   // Writes the report to this file instead of stdout.
   output?: string;
-  // The model and effort for the reviewer sessions. Intent and compile keep their own.
+  // The model and effort for the reviewer sessions. Intent and compile keep their own, except that a Codex model runs
+  // every session on Codex.
   model?: string;
   reasoning?: EffortLevel;
   // Reviews this pull request instead of the branch arguments. Its head and base are fetched from origin.
@@ -113,12 +115,14 @@ function parseOutputPath(value: string): string {
   return path;
 }
 
-// Accepts a short name or a full Claude model ID.
+// Accepts a short name, a full Claude model ID, or a Codex model ID.
 function parseModel(value: string): string {
-  const model = MODEL_NAMES[value] ?? (value.startsWith("claude-") ? value : undefined);
+  const model = MODEL_NAMES[value] ?? (value.startsWith("claude-") || isCodexModel(value) ? value : undefined);
   if (!model) {
     const names = Object.keys(MODEL_NAMES).join(", ");
-    throw new InvalidArgumentError(`Choose from ${names}, or a full model ID such as ${OPUS_MODEL}.`);
+    throw new InvalidArgumentError(
+      `Choose from ${names}, a full model ID such as ${OPUS_MODEL}, or a Codex model ID that starts with gpt- or codex-.`,
+    );
   }
   return model;
 }
@@ -163,10 +167,17 @@ export function createProgram(
       parseConcurrency,
     )
     .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
-    .option("--keep-sessions", "keep each session's transcript in ~/.claude/projects, to see what the reviewers read")
+    .option(
+      "--keep-sessions",
+      "keep each session's transcript in ~/.claude/projects, or ~/.codex/sessions for Codex, to see what the reviewers read",
+    )
     .option("--no-synthesis", "skip the synthesis step, which looks for larger problems behind several findings")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
-    .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)
+    .option(
+      "--model <model>",
+      "reviewer model: opus, sonnet, haiku or a full model ID (default: opus). A Codex model ID runs every session on Codex",
+      parseModel,
+    )
     .option(
       "--reasoning <level>",
       `reviewer effort: ${EFFORT_LEVELS.join(", ")} (default: ${REVIEWER_EFFORT})`,
@@ -427,13 +438,26 @@ export function runLabel(options: LabelOptions): void {
   }
 }
 
+// A Codex model runs every session on Codex, so the review needs no Claude login.
+function reviewsOnCodex(options: ReviewOptions): boolean {
+  return options.model !== undefined && isCodexModel(options.model);
+}
+
 async function sessionProfile(
   options: ReviewOptions,
   view: ProgressView,
   onSessionEnd: (stats: SessionStats) => void,
 ): Promise<SessionProfile> {
   const keepSessions = options.keepSessions;
-  if (keepSessions) view.note("Keeping session transcripts in ~/.claude/projects. History records each session's ID.");
+  const codex = reviewsOnCodex(options);
+  if (keepSessions) {
+    const folder = codex ? "~/.codex/sessions" : "~/.claude/projects";
+    view.note(`Keeping session transcripts in ${folder}. History records each session's ID.`);
+  }
+  if (codex) {
+    view.note("Codex sessions can read files outside the review snapshot, and get no git history tools.");
+    return { model: options.model as string, keepSessions, onSessionEnd };
+  }
   if (!options.debug) return { ...DEFAULT_PROFILE, keepSessions, onSessionEnd };
   const effort = await lowestEffort(HAIKU_MODEL);
   view.note(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}. Not a real review.`);
@@ -612,7 +636,8 @@ export async function runReview(options: ReviewOptions): Promise<void> {
 
 async function reviewWithProgress(options: ReviewOptions, view: ProgressView, recording: Recording): Promise<void> {
   view.title("clueless review");
-  await view.task("prerequisites", "Prerequisites", () => checkPrerequisites());
+  const prerequisites = reviewsOnCodex(options) ? CODEX_PREREQUISITES : undefined;
+  await view.task("prerequisites", "Prerequisites", () => checkPrerequisites(prerequisites));
   recording.history = openHistory(view);
   const profile = await sessionProfile(options, view, (stats) => {
     view.recordSession(stats);
@@ -706,7 +731,7 @@ async function reviewAndReport(
         plural(compile.compiled.groups.length, "finding"),
         ...(failed > 0 ? [`${plural(failed, "reviewer")} failed`] : []),
         formatTokens(view.tokens),
-        formatCost(view.costUsd),
+        ...(view.costUsd === undefined ? [] : [formatCost(view.costUsd)]),
         ...(run ? [`run ${run.name}`] : []),
       ].join(" · "),
     );

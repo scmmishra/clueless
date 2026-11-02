@@ -3,7 +3,7 @@ import { collectFindings, COMPILE_SESSION } from "./pipeline/compile.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult } from "./pipeline/reviewers.ts";
 import { SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
-import { formatCost, plural } from "./format.ts";
+import { formatCost, plural, sumCosts } from "./format.ts";
 import type { SessionCost } from "./progress.ts";
 import type { CompiledGroup, Finding, IntentBrief, SynthesisItem } from "./schema.ts";
 
@@ -98,6 +98,7 @@ export function renderReportYaml(input: ReportInput): string {
   const groups = input.compile.compiled.groups;
   const items = input.synthesis?.items ?? [];
   const intent = input.intent;
+  const total = sumCosts(input.sessions);
   const report = {
     ...(input.runName ? { run: input.runName } : {}),
     branch: refs.currentBranch,
@@ -128,7 +129,7 @@ export function renderReportYaml(input: ReportInput): string {
         ...(result ? { result } : {}),
         ...(costUsd === undefined ? {} : { cost_usd: roundCost(costUsd) }),
       })),
-      total_cost_usd: roundCost(totalCost(input)),
+      ...(total === undefined ? {} : { total_cost_usd: roundCost(total) }),
     },
   };
   return Bun.YAML.stringify(report, null, 2);
@@ -316,11 +317,8 @@ function sessionRows(input: ReportInput): SessionRow[] {
   ];
 }
 
-function totalCost(input: ReportInput): number {
-  return input.sessions.reduce((sum, session) => sum + session.costUsd, 0);
-}
-
 function renderSessions(input: ReportInput): string[] {
+  const total = sumCosts(input.sessions);
   return [
     ...(input.reviewerSetup ? [`Reviewers: ${input.reviewerSetup}`, ""] : []),
     ...sessionRows(input).map(
@@ -328,7 +326,7 @@ function renderSessions(input: ReportInput): string[] {
         `- ${name}${result ? `: ${result}` : ""}${costUsd === undefined ? "" : ` · ${formatCost(costUsd)}`}`,
     ),
     "",
-    `Estimated total: ${formatCost(totalCost(input))}`,
+    `Estimated total: ${total === undefined ? "not reported by Codex" : formatCost(total)}`,
   ];
 }
 
