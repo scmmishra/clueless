@@ -505,12 +505,13 @@ async function reviewWithBoard(
 }
 
 async function compileWithProgress(
+  intent: IntentBrief | undefined,
   reviewerResults: readonly ReviewerResult[],
   profile: SessionProfile,
   view: ProgressView,
 ): Promise<CompileResult> {
   view.start(COMPILE_SESSION, "Compile");
-  const compile = await compileFindings(reviewerResults, { profile });
+  const compile = await compileFindings(reviewerResults, { intent, profile });
   if (compile.error) view.fail(COMPILE_SESSION, `findings left ungrouped: ${compile.error}`);
   else view.succeed(COMPILE_SESSION, plural(compile.compiled.groups.length, "finding"));
   return compile;
@@ -693,7 +694,7 @@ async function reviewAndReport(
       view,
       options.concurrency,
     );
-    const compile = await compileWithProgress(reviewerResults, profile, view);
+    const compile = await compileWithProgress(intent, reviewerResults, profile, view);
     recordSafely(recording, view, () => run?.recordFindings({ reviewerResults, compile }));
     const synthesis = options.skipSynthesis
       ? undefined

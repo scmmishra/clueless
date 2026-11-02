@@ -4,9 +4,11 @@ import {
   CompiledFindingsSchema,
   type CompiledFindings,
   type Finding,
+  type IntentBrief,
   type Level,
 } from "../schema.ts";
 import type { z } from "zod";
+import { describeIntent } from "./context.ts";
 import type { ReviewerResult } from "./reviewers.ts";
 
 export const COMPILE_SESSION = "compile";
@@ -19,16 +21,19 @@ Group findings that challenge the same decision. Keep every source finding id in
 Do not merge findings that only look similar but challenge different decisions.
 Keep distinct remedies separate. Record contradictions between reviewers instead of resolving them.
 Several reviewers raising the same decision is a confidence signal, not proof.
+You also get the intent brief. Use it to judge how much a consequence matters to what the change is meant to do.
+A finding about work the author says was left out on purpose is low. Keep it at medium when the consequence is lost data or lost money.
 Set priority by who feels the consequence, how widely, and how often its trigger occurs.
 High means users or production feel it broadly. Examples are delays for other features or other accounts, wrong data reaching users, a stated requirement that fails, and lost money.
-Medium means a contained problem. Examples are an error report for an expected event, an internal inconsistency, a link or field that nothing reads yet, and design that makes later changes costly.
+Medium means a contained problem. Examples are an error report for an expected event, an internal inconsistency, a link or field that nothing reads yet, and design that makes a likely later change costly.
 Low means a small cost to readers or maintainers.
 A clear error path is not high on that basis alone.
 Judge how often from the trigger the findings describe.
 A trigger is common when normal use reaches it. Production load is normal use, so a risk that needs load to show is not rare.
 A trigger is rare when it needs unusual timing, an unusual setting, or an action few users take.
 Lower a group by one level when its trigger is rare. Do not lower it below medium when the consequence is lost data or lost money.
-Findings about design or maintenance cost have no trigger. Judge them by their consequence alone.
+Findings about design or maintenance cost have no trigger. Judge them by how much harder they make a likely later change.
+A design finding with no clear cost to a later change is usually low.
 When unsure between two levels, compare how many users or accounts the consequence reaches.
 When two groups have a similar consequence, give the one more reviewers raised the higher priority.
 A group whose findings all have basis judgement gets a lower priority than a grounded group with a similar consequence.
@@ -93,6 +98,7 @@ function reconcile(compiled: z.infer<typeof CompiledFindingsSchema>, findings: r
 }
 
 export type CompileOptions = {
+  intent?: IntentBrief;
   profile?: SessionProfile;
 };
 
@@ -107,7 +113,7 @@ export async function compileFindings(
     const { output } = await runSession({
       name: COMPILE_SESSION,
       systemPrompt: `${SYSTEM_PROMPT}\n\n${loadWritingRules()}`,
-      prompt: `Findings as JSON:\n${JSON.stringify(findings, null, 2)}`,
+      prompt: [describeIntent(options.intent), "", "Findings as JSON:", JSON.stringify(findings, null, 2)].join("\n"),
       schema: CompiledFindingsSchema,
       effort: "medium",
       limits: COMPILE_LIMITS,
