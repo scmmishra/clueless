@@ -34,7 +34,27 @@ clueless review --pr <number> -o review.md
 - Without `--pr`, the branch defaults to the current one, and the base defaults to the remote's default branch.
 - Reviews take minutes. Run the command in the background, and tell the user you are waiting. Do not poll in a loop.
 - **Read the warnings at the start of the run.** Without `--pr`, Clueless never fetches. It warns when the local base is behind its upstream, when the base was last fetched more than a day ago, and when uncommitted files are left out of the review. A stale base makes the review cover other people's changes. If it warns about the base, stop the run, fetch or use `--pr`, and run again. Tell the user about every warning.
-- The author's description comes from the branch's pull request. Pass `--intent "<text>"` when there is none or it is out of date, the intent has to document the goal of the change being worked on, and does not have to state what is obvious from the code
+- The author's description comes from the branch's pull request. Pass `--intent "<text>"` when there is no pull request, when its description is out of date, or when you know things it leaves out.
+
+### Writing the intent
+
+Reviewers judge the branch against the intent. Without it, they report work the author left out on purpose and trade-offs the author chose knowingly. Those findings cost the user time to dismiss.
+
+`--intent` replaces the pull request description. It does not add to it. Copy what still holds from the description into your text.
+
+Write the intent in three parts. Leave out a part when you know nothing for it.
+
+```text
+Goal: what the change must achieve, as behaviour a user or operator sees.
+Out of scope: work left out on purpose, and where it goes, such as a follow-up or a stacked pull request.
+Deliberate choices: trade-offs the author made knowingly, each with its reason.
+```
+
+- Take these facts from the user, this conversation, the pull request's review threads, and code comments. Do not guess them.
+- With a pull request, read its review threads. A reply that defers a point or accepts a risk belongs in the intent.
+- When the branch is part of a stack, name the later pull request and what it adds. Otherwise reviewers report code that has no callers yet.
+- Do not state what the code already shows.
+- Do not write the findings you expect. The intent says what the author meant, not what to look for.
 
 ## Keep the configuration consistent
 
