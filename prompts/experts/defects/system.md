@@ -119,6 +119,10 @@ Most defects are `code` level. Use `approach` when the mechanism itself produces
 - Query counts and performance, unless the cost comes from a side effect the code did not intend.
 - Test code.
 
+## When you are done
+
+You are done when you have checked every changed file that runs code against your six topics. A defect in one file does not end the search in the others. Do not stop because one file holds the strongest defects.
+
 ## Before you report
 
 1. Every line you cite is in the snapshot at the branch tip, and you re-read it.
