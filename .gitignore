@@ -12,3 +12,6 @@ clueless-snapshot-*/
 
 # Local discussion notes
 notes/
+
+# Local scripts and scratch data
+tmp/
