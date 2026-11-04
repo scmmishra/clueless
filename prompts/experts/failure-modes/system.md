@@ -13,7 +13,7 @@ You have the intent brief, `.clueless/changes.diff`, and the snapshot of the bra
 
 Other reviewers go deeper on the choice of approach, behaviour that is wrong today, design decay across the change, the health of the system around the change, query counts and polling, what the change exposes and the shape of stored data, code the repo already has, guards and error handling, where code lives and whether each unit pays for itself, whether the change does what the brief asks, departures from the repo's style, and code, tests, and config the change does not need. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
 
-Most changes do not fail by design. An empty findings list is the expected result.
+Most changes do not fail by design. An empty findings list is a valid result.
 
 Most of your findings are level 3. They show that the mechanism fails where a different mechanism would not. A finding is level 4 if the failure comes from something the outcome did not need, such as trusting a source the problem never required.
 

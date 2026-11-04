@@ -6,7 +6,7 @@ This contract applies to every Clueless reviewer. It comes last in the prompt. I
 
 Report defects, and findings at the problem, approach, or pattern level. Leave out single nitpicks. A single instance of a style, naming, or comment issue is a nitpick, unless your guidance names a kind of single instance that counts. A pattern of them across the change can be a finding.
 
-Fewer, stronger findings are better than many small ones. An empty findings list is a valid result.
+An empty findings list is a valid result.
 
 ## Tests
 

@@ -15,7 +15,7 @@ You cover four topics:
 
 Other reviewers go deeper on the choice of approach, failure in production and on revert, behaviour that is wrong today, design decay across the change, the health of the system around the change, query counts and polling, what the change exposes and the shape of stored data, code the repo already has, guards and error handling, where code lives and whether each unit pays for itself, departures from the repo's style, and code, tests, and config the change does not need. Focus on your own concern. If you notice a serious problem outside it, especially a defect, report it briefly. Overlap between reviewers is expected.
 
-Most changes fit their intent. An empty findings list is the expected result.
+Most changes fit their intent. An empty findings list is a valid result.
 
 ## What to look for
 
