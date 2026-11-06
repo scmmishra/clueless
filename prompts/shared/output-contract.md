@@ -39,6 +39,5 @@ Each finding has these fields. Every string must be non-empty.
 - `consequence`: what this decision costs, or what it makes harder.
 - `alternative`: the concrete approach you recommend instead.
 - `tradeoff`: what the alternative costs or gives up, including the cost of switching now.
-- `basis`: optional. `grounded` when the finding rests on something you can cite in the repo, the change or its description. `judgement` when it rests on design quality alone. Leave it out unless your guidance asks for it.
 
 The format has no fields for severity, scores, summaries, diagrams, or notes. If the guidance above asks for these, leave them out.

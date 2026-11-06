@@ -36,7 +36,6 @@ Findings about design or maintenance cost have no trigger. Judge them by how muc
 A design finding with no clear cost to a later change is usually low.
 When unsure between two levels, compare how many users or accounts the consequence reaches.
 When two groups have a similar consequence, give the one more reviewers raised the higher priority.
-A group whose findings all have basis judgement gets a lower priority than a grounded group with a similar consequence.
 Write each summary as one plain sentence of at most 20 words that names the challenged decision.
 For each group, merge the source findings into one decision, one consequence and one tradeoff.
 Write evidence as a list with one bullet per distinct fact. Drop facts that repeat another bullet.

@@ -28,8 +28,6 @@ export const FindingSchema = z.object({
   consequence: z.string().min(1),
   alternative: z.string().min(1),
   tradeoff: z.string().min(1),
-  // Set by reviewers that may report findings resting on design quality alone.
-  basis: z.enum(["grounded", "judgement"]).optional(),
   // Set by Clueless when the cited range does not exist in the snapshot.
   locationNote: z.string().min(1).optional(),
 });

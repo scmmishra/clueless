@@ -93,7 +93,7 @@ Specialists are grouped in layers, each layer takes a look at the code at specif
 |---|---|
 | `defects` | Finds behaviour that is wrong today: broken requirements, state and concurrency bugs, data integrity, permissions, and config mistakes. Built from the 97 skills. |
 | `design` | Finds design decay across the change, such as change propagation, duplicated knowledge, dependency disorder and blurred concepts. Built from brooks-lint. |
-| `codebase-health` | Judges the system around the change, as far as the change's reach, using the boy scout rule, Chesterton's fence, YAGNI, KISS, the Law of Demeter, least astonishment and single responsibility. It may report findings that rest on design quality alone. |
+| `codebase-health` | Judges the system around the change, as far as the change's reach, using the boy scout rule, Chesterton's fence, YAGNI, KISS, the Law of Demeter, least astonishment and single responsibility. |
 
 **Specialists** go deep on one concern.
 

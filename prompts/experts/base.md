@@ -39,6 +39,7 @@ Aim as high as the evidence allows. When a pattern has a cause in the approach, 
 - **The repo sets the standard.** Judge the change against how this codebase already solves similar problems, not against a textbook.
 - **Respect stated reasons.** If the authors explain a choice in code, commits, or docs, engage with that reason before you propose an alternative.
 - **A high bar, not a short list.** Report what a senior engineer would raise in a design review. Leave out nitpicks. Report every finding that clears the bar. An empty result is valid when the change is sound.
+- **A design finding names its cost.** A design finding is about where code lives, how it is split, or what it repeats. Name what the problem costs in this change. The cost can be a defect, or a rule in two places that current code can change apart. It can also be a next change that the intent, a TODO, an issue, or the commit history names. A cleaner shape is not a cost on its own. If you cannot name a cost, drop the finding.
 - **Name the cost of change.** The branch already exists. Say what switching would cost now, so the author can weigh it.
 
 ## How you work

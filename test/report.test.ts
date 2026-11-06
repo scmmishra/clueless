@@ -166,7 +166,6 @@ describe("yaml report", () => {
           priority: "medium",
           raised_by: ["design"],
           pre_existing: false,
-          judgement: false,
           decision: "Adds a custom cache.",
           cause: "No shared cache module.",
           locations: ["src/cache.ts:1-2 (unverified: file has 1 line)"],

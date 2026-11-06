@@ -34,7 +34,6 @@ export const READING_GUIDE = [
   "**How to read this review.** Findings are questions, not verdicts. Check each one against the code before acting on it.",
   "Start with Structure, if present: it names the larger problems behind several findings, and fixing one can remove or",
   "shrink those findings. Findings are ordered by priority. \"Raised by\" several reviewers means more confidence, not proof.",
-  "Items tagged `judgement` rest on design quality alone, so treat them as suggestions to discuss.",
 ].join(" ");
 
 export function renderReport(input: ReportInput): string {
@@ -162,7 +161,6 @@ function groupData(group: CompiledGroup, number: number, findingsById: Map<strin
     priority: group.priority,
     raised_by: facts.reviewers,
     pre_existing: facts.preExisting,
-    judgement: facts.judgement,
     decision: group.decision,
     ...(group.cause ? { cause: group.cause } : {}),
     locations: facts.locations.map(({ location, note }) => (note ? `${location} (unverified: ${note})` : location)),
@@ -202,7 +200,6 @@ type GroupFacts = {
   reviewers: string[];
   assumptions: string[];
   preExisting: boolean;
-  judgement: boolean;
   locations: { location: string; note?: string }[];
 };
 
@@ -217,20 +214,17 @@ function groupFacts(group: CompiledGroup, findingsById: Map<string, Finding>): G
     reviewers: [...new Set(sources.map((finding) => finding.reviewerId))],
     assumptions: [...new Set(sources.flatMap((finding) => finding.assumptions))],
     preExisting: sources.some((finding) => finding.preExisting),
-    // A group counts as judgement only when no source finding rests on something citable.
-    judgement: sources.length > 0 && sources.every((finding) => finding.basis === "judgement"),
     locations: [...locations.values()],
   };
 }
 
 function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {
-  const { reviewers, assumptions, preExisting, judgement, locations } = groupFacts(group, findingsById);
+  const { reviewers, assumptions, preExisting, locations } = groupFacts(group, findingsById);
   const tags = [
     `\`${group.level}\``,
     `\`${group.priority}\``,
     `raised by ${reviewers.join(", ")}`,
     ...(preExisting ? ["builds on pre-existing code"] : []),
-    ...(judgement ? ["judgement"] : []),
   ];
 
   // Markdown joins consecutive lines into one paragraph, so every field gets its own block.

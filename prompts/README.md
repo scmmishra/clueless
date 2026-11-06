@@ -15,7 +15,7 @@ Generalists are broad:
 
 - `defects/` finds behaviour that is wrong today. Its rules come from the 97 skills.
 - `design/` finds design decay across the change. Its rules come from brooks-lint.
-- `codebase-health/` judges the system around the change, as far as the change's reach. It may report findings that rest on design quality alone.
+- `codebase-health/` judges the system around the change, as far as the change's reach.
 
 Specialists go deep on one concern:
 
