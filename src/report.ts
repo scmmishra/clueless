@@ -1,18 +1,21 @@
-import type { CompileResult } from "./pipeline/compile.ts";
-import { collectFindings, COMPILE_SESSION } from "./pipeline/compile.ts";
+import { DEDUPE_SESSION, type DedupeResult } from "./pipeline/dedupe.ts";
+import { collectLensFindings, type LensResult } from "./pipeline/lenses.ts";
+import { PLAN_SESSION } from "./pipeline/plan.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
-import type { ReviewerResult } from "./pipeline/reviewers.ts";
 import { SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
+import { VERIFY_SESSION_PREFIX, type VerifyResult, type VerifyStats } from "./pipeline/verify.ts";
 import { formatCost, plural } from "./format.ts";
 import type { SessionCost } from "./progress.ts";
-import type { CompiledGroup, Finding, IntentBrief, SynthesisItem } from "./schema.ts";
+import { DropReasonSchema, type Finding, type ReviewPlan, type SynthesisItem, type VerifiedGroup } from "./schema.ts";
 
 export type ReportInput = {
   prepared: PreparedReview;
-  intent?: IntentBrief;
-  intentError?: string;
-  reviewerResults: readonly ReviewerResult[];
-  compile: CompileResult;
+  // The author's description stands in when the plan session failed.
+  plan?: ReviewPlan;
+  planError?: string;
+  lensResults: readonly LensResult[];
+  dedupe: DedupeResult;
+  verify: VerifyResult;
   // Missing when synthesis was skipped because there were too few groups.
   synthesis?: SynthesisResult;
   sessions: readonly SessionCost[];
@@ -21,7 +24,7 @@ export type ReportInput = {
   runName?: string;
   // The model and effort the reviewers ran with.
   reviewerSetup?: string;
-  // Set when the run was limited to these reviewers.
+  // Set when the run was limited to these lenses.
   only?: readonly string[];
 };
 
@@ -31,17 +34,18 @@ const DEBUG_NOTICE = "**Debug run: Haiku at the lowest effort. Not a real review
 // People and agents both read the report, and neither knows Clueless's conventions. Shown only when there is something
 // to act on.
 export const READING_GUIDE = [
-  "**How to read this review.** Findings are questions, not verdicts. Check each one against the code before acting on it.",
+  "**How to read this review.** A verifier checked each finding against the code, and findings are ordered by priority.",
   "Start with Structure, if present: it names the larger problems behind several findings, and fixing one can remove or",
-  "shrink those findings. Findings are ordered by priority. \"Raised by\" several reviewers means more confidence, not proof.",
-  "Items tagged `judgement` rest on design quality alone, so treat them as suggestions to discuss.",
+  "shrink those findings. A verifier can still be wrong, so check each finding against the code before acting on it.",
 ].join(" ");
 
 export function renderReport(input: ReportInput): string {
   const { prepared } = input;
   const { refs } = prepared;
-  const findingsById = new Map(collectFindings(input.reviewerResults).map((finding) => [finding.id, finding]));
-  const groups = input.compile.compiled.groups;
+  const findingsById = new Map(collectLensFindings(input.lensResults).map((finding) => [finding.id, finding]));
+  const groups = shownGroups(input);
+  const { plan } = input;
+  const { stats } = input.verify;
 
   const lines = [
     "# Clueless review",
@@ -53,17 +57,11 @@ export function renderReport(input: ReportInput): string {
     "",
     "## Assessment",
     "",
-    ...(input.intent
-      ? [`**Intent (${intentSource(input.intent)}):** ${input.intent.outcome}`, ""]
-      : []),
-    ...(input.intent?.reach ? [`**Reach:** ${input.intent.reach.level}. ${input.intent.reach.reason}`, ""] : []),
-    ...(input.intent && input.intent.otherGoals.length > 0
-      ? ["**Other goals in this branch:**", "", ...input.intent.otherGoals.map((goal) => `- ${goal}`), ""]
-      : []),
-    groups.length === 0
-      ? "No findings. This does not prove the approach is the best one."
-      : `${plural(groups.length, "finding")}.`,
+    ...(plan ? [`**Intent (${planSource(plan)}):** ${plan.outcome}`, ""] : []),
+    ...(plan && plan.slices.length > 1 ? [`**Slices:** ${plan.slices.map((slice) => slice.name).join(", ")}.`, ""] : []),
+    groups.length === 0 ? "No findings." : `${plural(groups.length, "finding")}.`,
     "",
+    ...(stats.checked > 0 ? [verificationSummary(stats), ""] : []),
   ];
 
   const synthesisItems = input.synthesis?.items ?? [];
@@ -94,10 +92,11 @@ export function reportFormat(path: string): ReportFormat {
 export function renderReportYaml(input: ReportInput): string {
   const { prepared } = input;
   const { refs } = prepared;
-  const findingsById = new Map(collectFindings(input.reviewerResults).map((finding) => [finding.id, finding]));
-  const groups = input.compile.compiled.groups;
+  const findingsById = new Map(collectLensFindings(input.lensResults).map((finding) => [finding.id, finding]));
+  const groups = shownGroups(input);
   const items = input.synthesis?.items ?? [];
-  const intent = input.intent;
+  const { plan } = input;
+  const { stats } = input.verify;
   const report = {
     ...(input.runName ? { run: input.runName } : {}),
     branch: refs.currentBranch,
@@ -108,13 +107,16 @@ export function renderReportYaml(input: ReportInput): string {
     commits: prepared.commits.length,
     ...(input.debug ? { debug: DEBUG_NOTICE.replaceAll("**", "") } : {}),
     ...(groups.length > 0 ? { how_to_read: READING_GUIDE.replaceAll("**", "") } : {}),
-    ...(intent
+    ...(plan ? { intent: { source: planSource(plan), outcome: plan.outcome } } : {}),
+    ...(plan && plan.slices.length > 1 ? { slices: plan.slices.map((slice) => slice.name) } : {}),
+    ...(stats.checked > 0
       ? {
-          intent: {
-            source: intentSource(intent),
-            outcome: intent.outcome,
-            ...(intent.reach ? { reach: { level: intent.reach.level, reason: intent.reach.reason } } : {}),
-            ...(intent.otherGoals.length > 0 ? { other_goals: intent.otherGoals } : {}),
+          verification: {
+            checked: stats.checked,
+            shown: stats.shown,
+            hidden_low: stats.hiddenLow,
+            dropped: stats.dropped,
+            ...(stats.dropped > 0 ? { dropped_by_reason: dropReasonCounts(stats) } : {}),
           },
         }
       : {}),
@@ -153,7 +155,30 @@ function synthesisItemData(item: SynthesisItem, number: number) {
   };
 }
 
-function groupData(group: CompiledGroup, number: number, findingsById: Map<string, Finding>) {
+// Only the groups the verifier kept and the priority filter let through. The report numbers them from 1.
+function shownGroups(input: ReportInput): VerifiedGroup[] {
+  return input.verify.groups.filter((group) => group.shown);
+}
+
+// Drop reasons in schema order, so every report lists them the same way.
+function dropReasonCounts(stats: VerifyStats): Record<string, number> {
+  return Object.fromEntries(DropReasonSchema.options.flatMap((reason) => {
+    const count = stats.byReason[reason];
+    return count ? [[reason, count]] : [];
+  }));
+}
+
+function verificationSummary(stats: VerifyStats): string {
+  const reasons = Object.entries(dropReasonCounts(stats)).map(([reason, count]) => `${count} ${reason}`);
+  const parts = [
+    `${stats.shown} shown`,
+    ...(stats.hiddenLow > 0 ? [`${stats.hiddenLow} low hidden`] : []),
+    ...(stats.dropped > 0 ? [`${stats.dropped} dropped${reasons.length > 0 ? ` (${reasons.join(", ")})` : ""}`] : []),
+  ];
+  return `Verified ${plural(stats.checked, "candidate")}: ${parts.join(", ")}.`;
+}
+
+function groupData(group: VerifiedGroup, number: number, findingsById: Map<string, Finding>) {
   const facts = groupFacts(group, findingsById);
   return {
     number,
@@ -162,7 +187,6 @@ function groupData(group: CompiledGroup, number: number, findingsById: Map<strin
     priority: group.priority,
     raised_by: facts.reviewers,
     pre_existing: facts.preExisting,
-    judgement: facts.judgement,
     decision: group.decision,
     ...(group.cause ? { cause: group.cause } : {}),
     locations: facts.locations.map(({ location, note }) => (note ? `${location} (unverified: ${note})` : location)),
@@ -170,6 +194,7 @@ function groupData(group: CompiledGroup, number: number, findingsById: Map<strin
     consequence: group.consequence,
     alternatives: group.remedies,
     tradeoff: group.tradeoff,
+    verified: group.verificationNote,
     ...(facts.assumptions.length > 0 ? { assumptions: facts.assumptions } : {}),
     ...(group.contradictions.length > 0 ? { contradictions: group.contradictions } : {}),
   };
@@ -188,13 +213,13 @@ function renderSynthesisItem(item: SynthesisItem, number: number): string[] {
   return lines;
 }
 
-function intentSource(intent: IntentBrief): string {
-  const source = intent.pullRequest
-    ? `from PR #${intent.pullRequest.number}`
-    : intent.userSupplied
+function planSource(plan: ReviewPlan): string {
+  const source = plan.pullRequest
+    ? `from PR #${plan.pullRequest.number}`
+    : plan.userSupplied
       ? "from the author"
       : "inferred";
-  return intent.reusedFromRun ? `${source}, reused from run ${intent.reusedFromRun}` : source;
+  return plan.reusedFromRun ? `${source}, reused from run ${plan.reusedFromRun}` : source;
 }
 
 // What a group's source findings add to it. Both report formats show these.
@@ -202,11 +227,10 @@ type GroupFacts = {
   reviewers: string[];
   assumptions: string[];
   preExisting: boolean;
-  judgement: boolean;
   locations: { location: string; note?: string }[];
 };
 
-function groupFacts(group: CompiledGroup, findingsById: Map<string, Finding>): GroupFacts {
+function groupFacts(group: VerifiedGroup, findingsById: Map<string, Finding>): GroupFacts {
   const sources = group.sourceFindingIds.flatMap((id) => findingsById.get(id) ?? []);
   const locations = new Map<string, { location: string; note?: string }>();
   for (const finding of sources) {
@@ -217,20 +241,17 @@ function groupFacts(group: CompiledGroup, findingsById: Map<string, Finding>): G
     reviewers: [...new Set(sources.map((finding) => finding.reviewerId))],
     assumptions: [...new Set(sources.flatMap((finding) => finding.assumptions))],
     preExisting: sources.some((finding) => finding.preExisting),
-    // A group counts as judgement only when no source finding rests on something citable.
-    judgement: sources.length > 0 && sources.every((finding) => finding.basis === "judgement"),
     locations: [...locations.values()],
   };
 }
 
-function renderGroup(group: CompiledGroup, number: number, findingsById: Map<string, Finding>): string[] {
-  const { reviewers, assumptions, preExisting, judgement, locations } = groupFacts(group, findingsById);
+function renderGroup(group: VerifiedGroup, number: number, findingsById: Map<string, Finding>): string[] {
+  const { reviewers, assumptions, preExisting, locations } = groupFacts(group, findingsById);
   const tags = [
     `\`${group.level}\``,
     `\`${group.priority}\``,
     `raised by ${reviewers.join(", ")}`,
     ...(preExisting ? ["builds on pre-existing code"] : []),
-    ...(judgement ? ["judgement"] : []),
   ];
 
   // Markdown joins consecutive lines into one paragraph, so every field gets its own block.
@@ -249,6 +270,7 @@ function renderGroup(group: CompiledGroup, number: number, findingsById: Map<str
   lines.push(group.remedies.length > 1 ? "**Alternatives:**" : "**Alternative:**", "");
   lines.push(...group.remedies.map((remedy) => `- ${remedy}`), "");
   lines.push(`**Tradeoff:** ${group.tradeoff}`, "");
+  lines.push(`**Verified:** ${group.verificationNote}`, "");
   if (assumptions.length > 0) {
     lines.push("**Assumptions:**", "", ...assumptions.map((item) => `- ${item}`), "");
   }
@@ -257,7 +279,6 @@ function renderGroup(group: CompiledGroup, number: number, findingsById: Map<str
   }
   return lines;
 }
-
 
 // Renders the markdown report as styled terminal text. Files and pipes get the markdown itself.
 export function formatForStdout(markdown: string): string {
@@ -272,26 +293,29 @@ export function formatForStdout(markdown: string): string {
 function limitations(input: ReportInput): string[] {
   const items: string[] = [];
   if (input.only) items.push(`Ran only ${input.only.join(", ")}. This is not a full review.`);
-  for (const result of input.reviewerResults) {
-    if (result.status === "failed") items.push(`Reviewer ${result.reviewerId} failed: ${result.error}`);
+  for (const result of input.lensResults) {
+    if (result.status === "failed") items.push(`Lens task ${result.taskId} failed: ${result.error}`);
   }
-  if (input.compile.error) items.push(`Compile failed, findings are not grouped: ${input.compile.error}`);
+  if (input.dedupe.error) items.push(`Dedupe failed, each finding was verified on its own: ${input.dedupe.error}`);
+  for (const error of input.verify.errors) items.push(`A verifier failed, its candidates are kept unverified: ${error}`);
   if (input.synthesis?.error) items.push(`Synthesis failed, the report has no structure section: ${input.synthesis.error}`);
-  const pr = input.intent?.pullRequest;
+  const pr = input.plan?.pullRequest;
   if (pr && pr.headCommit !== input.prepared.refs.currentCommit) {
     items.push(`PR #${pr.number}'s head is ${short(pr.headCommit)}, not the reviewed commit. Its description may be out of date.`);
   }
-  if (input.intentError) {
-    const fallback = input.intent ? "reviewers used the author's description as is" : "reviewers worked without it";
-    items.push(`Intent brief failed, ${fallback}: ${input.intentError}`);
+  if (input.planError) {
+    const fallback = input.plan?.userSupplied ? "reviewers used the author's description as is" : "reviewers worked without an intent";
+    items.push(`Plan failed, ${fallback}, in one slice: ${input.planError}`);
   }
   for (const entry of input.prepared.excludedChangedFiles) {
     items.push(`Not reviewed: ${entry.path} (${entry.reason})`);
   }
+  const { hiddenLow } = input.verify.stats;
+  if (hiddenLow > 0) items.push(`${plural(hiddenLow, "low-priority finding")} hidden. Pass --include-low to show them.`);
   return items;
 }
 
-// One row per session, in pipeline order. A supporting step, such as an expert's design turn, has no result.
+// One row per session, in pipeline order.
 type SessionRow = { name: string; result?: string; costUsd?: number };
 
 function sessionRows(input: ReportInput): SessionRow[] {
@@ -300,16 +324,24 @@ function sessionRows(input: ReportInput): SessionRow[] {
     const costUsd = costs.get(name);
     return { name, ...(result ? { result } : {}), ...(costUsd === undefined ? {} : { costUsd }) };
   };
-  // Sessions named "<reviewer>:<step>" support a reviewer, such as an expert's design turn.
-  const steps = (reviewerId: string) =>
-    input.sessions.filter((session) => session.name.startsWith(`${reviewerId}:`)).map((session) => row(session.name));
-  return [
-    row("intent", input.intentError ? "failed" : input.intent?.reusedFromRun ? "reused" : "done"),
-    ...input.reviewerResults.flatMap((result) => [
-      ...steps(result.reviewerId),
-      row(result.reviewerId, result.status === "failed" ? "failed" : plural(result.findings.length, "finding")),
+  // Verify errors read "<session>: <message>". A session that failed before any reply has no cost, so it is added.
+  const failedVerifiers = new Set(input.verify.errors.map((error) => error.split(":")[0] ?? error));
+  const verifiers = [
+    ...new Set([
+      ...input.sessions.map((session) => session.name).filter((name) => name.startsWith(`${VERIFY_SESSION_PREFIX}-`)),
+      ...failedVerifiers,
     ]),
-    ...(costs.has(COMPILE_SESSION) ? [row(COMPILE_SESSION, input.compile.error ? "failed" : "done")] : []),
+  ];
+  const planRan = input.plan !== undefined || input.planError !== undefined;
+  return [
+    ...(planRan ? [row(PLAN_SESSION, input.planError ? "failed" : input.plan?.reusedFromRun ? "reused" : "done")] : []),
+    ...input.lensResults.map((result) =>
+      row(result.taskId, result.status === "failed" ? "failed" : plural(result.findings.length, "finding")),
+    ),
+    ...(costs.has(DEDUPE_SESSION)
+      ? [row(DEDUPE_SESSION, input.dedupe.error ? "failed" : plural(input.dedupe.groups.length, "candidate"))]
+      : []),
+    ...verifiers.map((name) => row(name, failedVerifiers.has(name) ? "failed" : "done")),
     ...(input.synthesis
       ? [row(SYNTHESIS_SESSION, input.synthesis.error ? "failed" : plural(input.synthesis.items.length, "item"))]
       : []),

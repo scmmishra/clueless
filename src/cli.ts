@@ -30,33 +30,37 @@ import { upgrade, type UpgradeResult } from "./upgrade.ts";
 import { skillNudge, updateNudge, writeNudge } from "./nudge.ts";
 import { checkForUpdates, recordPublished } from "./update-check.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
-import { collectFindings, compileFindings, COMPILE_SESSION, type CompileResult } from "./pipeline/compile.ts";
+import { DEDUPE_SESSION, dedupeFindings, type DedupeResult } from "./pipeline/dedupe.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
+import { descriptionFromPullRequest, type AuthorDescription } from "./pipeline/intent.ts";
 import {
-  descriptionFromPullRequest,
-  inferIntent,
-  intentFromAuthor,
-  intentPrompts,
-  type AuthorDescription,
-} from "./pipeline/intent.ts";
+  buildReviewTasks,
+  collectLensFindings,
+  DEFAULT_LENS_CONCURRENCY,
+  LENS_EFFORT,
+  LENSES,
+  runLenses,
+  selectLenses,
+  type Lens,
+  type LensResult,
+} from "./pipeline/lenses.ts";
+import {
+  loadRepoGuidance,
+  PLAN_SESSION,
+  planFromAuthor,
+  planPrompts,
+  planReview,
+  writeSliceDiffs,
+} from "./pipeline/plan.ts";
+import { batchCandidates, verifyCandidates, type VerifyResult } from "./pipeline/verify.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";
 import { reviewWarnings } from "./pipeline/warnings.ts";
 import { fetchPullRequest, findPullRequest, type PullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
-import {
-  LAYER_NAMES,
-  REVIEWER_EFFORT,
-  REVIEWER_CONCURRENCY,
-  REVIEWERS,
-  runReviewers,
-  selectReviewers,
-  type Reviewer,
-  type ReviewerResult,
-} from "./pipeline/reviewers.ts";
 import { ProgressView } from "./progress.ts";
 import { formatCost, formatModelEffort, formatTokens, plural } from "./format.ts";
 import { formatForStdout, renderReport, renderReportYaml, reportFormat, type ReportInput } from "./report.ts";
-import type { IntentBrief } from "./schema.ts";
+import type { Finding, ReviewPlan, VerifiedGroup } from "./schema.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 
 const INTERRUPTED_EXIT_CODE = 130;
@@ -73,18 +77,20 @@ export type ReviewOptions = {
   debug: boolean;
   // The author's description of the change. Inferred from the branch when absent.
   intent?: string;
-  // Runs only these reviewers. Every reviewer runs when absent.
-  only?: Reviewer[];
-  // Runs the intent step even when an earlier run has a brief for the same prompts.
+  // Runs only these lenses. Every lens runs when absent.
+  only?: Lens[];
+  // Shows kept low-priority findings, which the report hides by default.
+  includeLow?: boolean;
+  // Runs the plan step even when an earlier run has a plan for the same prompts.
   freshIntent?: boolean;
   // Writes the report to this file instead of stdout.
   output?: string;
-  // The model and effort for the reviewer sessions. Intent and compile keep their own.
+  // The model and effort for the lens and verifier sessions. Plan, dedupe and synthesis keep their own.
   model?: string;
   reasoning?: EffortLevel;
   // Reviews this pull request instead of the branch arguments. Its head and base are fetched from origin.
   pullRequest?: number;
-  // How many reviewers run at once. It changes timing only, not what reviewers see.
+  // How many lens or verifier sessions run at once. It changes timing only, not what they see.
   concurrency?: number;
   // Keeps each session's transcript in ~/.claude/projects, to see what the reviewers read.
   keepSessions?: boolean;
@@ -94,9 +100,9 @@ export type ReviewOptions = {
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
 
-function parseReviewerIds(value: string): Reviewer[] {
+function parseLensIds(value: string): Lens[] {
   try {
-    return selectReviewers(value.split(",").map((id) => id.trim()).filter(Boolean));
+    return selectLenses(value.split(",").map((id) => id.trim()).filter(Boolean));
   } catch (error) {
     throw new InvalidArgumentError(error instanceof Error ? error.message : String(error));
   }
@@ -137,7 +143,7 @@ export function createProgram(
 ): Command {
   const program = new Command()
     .name("clueless")
-    .description("Question whether a branch takes the right approach.")
+    .description("Review a committed branch for bugs, broken contracts, and grounded structural issues.")
     .version(packageJson.version);
 
   program
@@ -152,24 +158,25 @@ export function createProgram(
         .conflicts(["model", "reasoning"]),
     )
     .option(
-      "--only <names>",
-      "run only these reviewers or layers (approach, generalists, specialists), comma-separated",
-      parseReviewerIds,
+      "--only <lenses>",
+      `run only these lenses (${LENSES.map((lens) => lens.id).join(", ")}), comma-separated`,
+      parseLensIds,
     )
+    .option("--include-low", "include verified low-priority findings in the report")
     .option("--pr <number>", "review this pull request, fetching its head and base from origin", parsePullRequestNumber)
     .option(
       "--concurrency <n>",
-      `how many reviewers run at once, 1 to ${REVIEWERS.length} (default: ${REVIEWER_CONCURRENCY})`,
+      `how many review or verify sessions run at once (default: ${DEFAULT_LENS_CONCURRENCY})`,
       parseConcurrency,
     )
-    .option("--fresh-intent", "infer the intent again instead of reusing an earlier run's brief for the same commit")
+    .option("--fresh-intent", "plan the review again instead of reusing an earlier run's plan for the same commit")
     .option("--keep-sessions", "keep each session's transcript in ~/.claude/projects, to see what the reviewers read")
     .option("--no-synthesis", "skip the synthesis step, which looks for larger problems behind several findings")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)
     .option(
       "--reasoning <level>",
-      `reviewer effort: ${EFFORT_LEVELS.join(", ")} (default: ${REVIEWER_EFFORT})`,
+      `reviewer effort: ${EFFORT_LEVELS.join(", ")} (default: ${LENS_EFFORT})`,
       parseEffort,
     )
     .action(
@@ -179,7 +186,8 @@ export function createProgram(
         flags: {
           debug?: boolean;
           intent?: string;
-          only?: Reviewer[];
+          only?: Lens[];
+          includeLow?: boolean;
           freshIntent?: boolean;
           output?: string;
           model?: string;
@@ -199,6 +207,7 @@ export function createProgram(
           debug: flags.debug ?? false,
           intent: flags.intent,
           only: flags.only,
+          includeLow: flags.includeLow,
           freshIntent: flags.freshIntent,
           output: flags.output,
           model: flags.model,
@@ -378,11 +387,10 @@ export async function runFeedback(options: FeedbackOptions): Promise<void> {
   }
 }
 
+// No upper bound: a branch with many slices has many review tasks.
 function parseConcurrency(value: string): number {
   const number = Number(value);
-  if (!Number.isInteger(number) || number < 1 || number > REVIEWERS.length) {
-    throw new InvalidArgumentError(`Give a whole number from 1 to ${REVIEWERS.length}.`);
-  }
+  if (!Number.isInteger(number) || number < 1) throw new InvalidArgumentError("Give a whole number of 1 or more.");
   return number;
 }
 
@@ -440,98 +448,130 @@ async function sessionProfile(
   return { model: HAIKU_MODEL, effort, keepSessions, onSessionEnd };
 }
 
-// --model and --reasoning change only the reviewer sessions. The effort is always set, so the report can name it.
+// --model and --reasoning change only the lens and verifier sessions. The effort is always set, so the report can name it.
 function reviewerProfile(profile: SessionProfile, options: ReviewOptions): SessionProfile {
-  const effort = options.reasoning ?? (profile.effort === undefined ? REVIEWER_EFFORT : profile.effort);
+  const effort = options.reasoning ?? (profile.effort === undefined ? LENS_EFFORT : profile.effort);
   return { ...profile, model: options.model ?? profile.model, effort };
 }
 
-function intentDetail(intent: IntentBrief): string {
-  const source = intent.pullRequest
-    ? `from PR #${intent.pullRequest.number}`
-    : intent.userSupplied
+function planDetail(plan: ReviewPlan): string {
+  const source = plan.pullRequest
+    ? `from PR #${plan.pullRequest.number}`
+    : plan.userSupplied
       ? "from your description"
       : "inferred";
-  return intent.reusedFromRun ? `${source} · reused from run ${intent.reusedFromRun}` : source;
+  return [source, plural(plan.slices.length, "slice"), ...(plan.reusedFromRun ? [`reused from run ${plan.reusedFromRun}`] : [])].join(
+    " · ",
+  );
 }
 
-// Reuses the brief of an earlier run with the same intent prompts, so repeated runs on one commit share an intent.
-async function resolveIntent(
+// Reuses the plan of an earlier run with the same plan prompts, so repeated runs on one commit share a plan.
+async function resolvePlan(
   prepared: PreparedReview,
   description: AuthorDescription | undefined,
   options: ReviewOptions,
   profile: SessionProfile,
   recording: Recording,
   view: ProgressView,
-): Promise<IntentBrief> {
+): Promise<ReviewPlan> {
+  const repoGuidance = await loadRepoGuidance(prepared.snapshot.dir);
   if (!options.freshIntent) {
-    const key = { ...intentPrompts(prepared, description), model: profile.model };
-    const reused = recordSafely(recording, view, () => recording.history?.findIntent(key));
+    const key = { ...planPrompts(prepared, { description, repoGuidance }), model: profile.model };
+    const reused = recordSafely(recording, view, () => recording.history?.findPlan(key));
     if (reused) return reused;
   }
-  return inferIntent(prepared, { description, profile });
+  return planReview(prepared, { description, repoGuidance, profile });
 }
 
-function reviewerDetail(result: ReviewerResult): string {
+function lensDetail(result: LensResult): string {
   return result.status === "completed" ? plural(result.findings.length, "finding") : result.error;
 }
 
 async function reviewWithBoard(
   prepared: PreparedReview,
-  reviewers: readonly Reviewer[],
-  intent: IntentBrief | undefined,
+  plan: ReviewPlan,
+  lenses: readonly Lens[],
+  sliceDiffs: ReadonlyMap<string, string>,
   profile: SessionProfile,
   view: ProgressView,
   concurrency: number | undefined,
-): Promise<ReviewerResult[]> {
+): Promise<{ results: LensResult[]; sharedPrompt: string }> {
   view.beginBoard(
     `Review · ${formatModelEffort(profile.model, profile.effort)}`,
-    reviewers.map((reviewer) => ({ key: reviewer.id, label: reviewer.id, group: LAYER_NAMES[reviewer.layer] })),
+    buildReviewTasks(plan, { lenses, sliceDiffs }).map((task) => ({ key: task.id, label: task.label, group: task.group })),
     "finding",
   );
-  const results = await runReviewers(prepared, {
-    reviewers,
-    intent,
+  const review = await runLenses(prepared, plan, {
+    lenses,
+    sliceDiffs,
     profile,
     concurrency,
-    onStart: (reviewer) => view.start(reviewer.id, reviewer.id),
-    onEnd: (result) =>
+    onStart: (task) => view.start(task.id, task.label),
+    onEnd: (task, result) =>
       result.status === "completed"
-        ? view.succeed(result.reviewerId, reviewerDetail(result), result.findings.length)
-        : view.fail(result.reviewerId, reviewerDetail(result)),
+        ? view.succeed(task.id, lensDetail(result), result.findings.length)
+        : view.fail(task.id, lensDetail(result)),
   });
   view.endBoard();
-  return results;
+  return review;
 }
 
-async function compileWithProgress(
-  intent: IntentBrief | undefined,
-  reviewerResults: readonly ReviewerResult[],
+async function dedupeWithProgress(
+  findings: readonly Finding[],
+  plan: ReviewPlan,
   profile: SessionProfile,
   view: ProgressView,
-): Promise<CompileResult> {
-  view.start(COMPILE_SESSION, "Compile");
-  const compile = await compileFindings(reviewerResults, { intent, profile });
-  if (compile.error) view.fail(COMPILE_SESSION, `findings left ungrouped: ${compile.error}`);
-  else view.succeed(COMPILE_SESSION, plural(compile.compiled.groups.length, "finding"));
-  return compile;
+): Promise<DedupeResult> {
+  // With one finding or none there is nothing to merge, and no session runs.
+  if (findings.length <= 1) return dedupeFindings(findings, { plan, profile });
+  view.start(DEDUPE_SESSION, "Dedupe");
+  const dedupe = await dedupeFindings(findings, { plan, profile });
+  if (dedupe.error) view.fail(DEDUPE_SESSION, `findings left ungrouped: ${dedupe.error}`);
+  else view.succeed(DEDUPE_SESSION, plural(dedupe.groups.length, "candidate"));
+  return dedupe;
 }
 
-// Skipped when there are too few groups to connect, and when compile failed: its fallback gives every finding its own
-// group, so reviewers that raised the same issue would look like a shared cause. A failed session leaves the report
-// without a structure section.
+async function verifyWithBoard(
+  prepared: PreparedReview,
+  dedupe: DedupeResult,
+  findings: readonly Finding[],
+  sharedPrompt: string,
+  profile: SessionProfile,
+  view: ProgressView,
+  options: ReviewOptions,
+): Promise<VerifyResult> {
+  const findingsById = new Map(findings.map((finding) => [finding.id, finding]));
+  view.beginBoard(
+    `Verify · ${formatModelEffort(profile.model, profile.effort)}`,
+    batchCandidates(dedupe.groups, findingsById).map((batch) => ({ key: batch.id, label: batch.id })),
+    "kept",
+  );
+  const verify = await verifyCandidates(prepared, dedupe.groups, findings, {
+    sharedPrompt,
+    profile,
+    concurrency: options.concurrency,
+    includeLow: options.includeLow,
+    onBatchStart: (batch) => view.start(batch.id, batch.id),
+    onBatchEnd: (batch, { kept, dropped, error }) =>
+      error ? view.fail(batch.id, error) : view.succeed(batch.id, `${kept} kept · ${dropped} dropped`, kept),
+  });
+  view.endBoard();
+  return verify;
+}
+
+// Skipped when there are too few shown groups to connect. A failed session leaves the report without a structure
+// section.
 async function synthesizeWithProgress(
   prepared: PreparedReview,
-  intent: IntentBrief | undefined,
-  compile: CompileResult,
-  reviewerResults: readonly ReviewerResult[],
+  plan: ReviewPlan,
+  groups: readonly VerifiedGroup[],
+  findings: readonly Finding[],
   profile: SessionProfile,
   view: ProgressView,
 ): Promise<SynthesisResult | undefined> {
-  const groups = compile.compiled.groups;
-  if (compile.error || groups.length < MIN_SYNTHESIS_GROUPS) return undefined;
+  if (groups.length < MIN_SYNTHESIS_GROUPS) return undefined;
   view.start(SYNTHESIS_SESSION, "Synthesis");
-  const synthesis = await synthesize({ prepared, intent, groups, findings: collectFindings(reviewerResults), profile });
+  const synthesis = await synthesize({ prepared, plan, groups, findings, profile });
   if (synthesis.error) view.fail(SYNTHESIS_SESSION, synthesis.error);
   else view.succeed(SYNTHESIS_SESSION, synthesis.items.length > 0 ? plural(synthesis.items.length, "item") : "nothing connects");
   return synthesis;
@@ -650,7 +690,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
         model: profile.model,
         debug: options.debug,
         userIntent: options.intent,
-        only: options.only?.map((reviewer) => reviewer.id),
+        only: options.only?.map((lens) => lens.id),
       });
     } catch (error) {
       historyFailed(recording, view, error);
@@ -670,41 +710,49 @@ async function reviewAndReport(
   pullRequest?: PullRequest,
 ): Promise<void> {
   const { run } = recording;
-  let intent: IntentBrief | undefined;
+  let plan: ReviewPlan | undefined;
   let report: string | undefined;
   try {
-    let intentError: string | undefined;
+    let planError: string | undefined;
     const description = await authorDescription(prepared, options, view, pullRequest);
-    view.start("intent", "Intent");
+    view.start(PLAN_SESSION, "Plan");
     try {
-      intent = await resolveIntent(prepared, description, options, profile, recording, view);
-      view.succeed("intent", intentDetail(intent));
+      plan = await resolvePlan(prepared, description, options, profile, recording, view);
+      view.succeed(PLAN_SESSION, planDetail(plan));
     } catch (error) {
-      intentError = error instanceof Error ? error.message : String(error);
-      if (description) intent = intentFromAuthor(description);
-      view.fail("intent", `${description ? "using the description as is" : "continuing without it"}: ${intentError}`);
+      planError = error instanceof Error ? error.message : String(error);
+      plan = planFromAuthor(prepared, description);
+      view.fail(PLAN_SESSION, `${description ? "using the description as is" : "continuing without it"}: ${planError}`);
     }
+    const sliceDiffs = await writeSliceDiffs(prepared, plan.slices);
 
     const reviewers = reviewerProfile(profile, options);
-    const reviewerResults = await reviewWithBoard(
+    const { results: lensResults, sharedPrompt } = await reviewWithBoard(
       prepared,
-      options.only ?? REVIEWERS,
-      intent,
+      plan,
+      options.only ?? LENSES,
+      sliceDiffs,
       reviewers,
       view,
       options.concurrency,
     );
-    const compile = await compileWithProgress(intent, reviewerResults, profile, view);
-    recordSafely(recording, view, () => run?.recordFindings({ reviewerResults, compile }));
+    const findings = collectLensFindings(lensResults);
+    const dedupe = await dedupeWithProgress(findings, plan, profile, view);
+    const verify =
+      dedupe.groups.length > 0
+        ? await verifyWithBoard(prepared, dedupe, findings, sharedPrompt, reviewers, view, options)
+        : await verifyCandidates(prepared, [], findings, { sharedPrompt });
+    recordSafely(recording, view, () => run?.recordVerifiedFindings({ findings, groups: verify.groups }));
+    const shownGroups = verify.groups.filter((group) => group.shown);
     const synthesis = options.skipSynthesis
       ? undefined
-      : await synthesizeWithProgress(prepared, intent, compile, reviewerResults, profile, view);
+      : await synthesizeWithProgress(prepared, plan, shownGroups, findings, profile, view);
 
-    const failed = reviewerResults.filter((result) => result.status === "failed").length;
+    const failed = lensResults.filter((result) => result.status === "failed").length;
     view.finish(
       [
-        plural(compile.compiled.groups.length, "finding"),
-        ...(failed > 0 ? [`${plural(failed, "reviewer")} failed`] : []),
+        plural(shownGroups.length, "finding"),
+        ...(failed > 0 ? [`${plural(failed, "review task")} failed`] : []),
         formatTokens(view.tokens),
         formatCost(view.costUsd),
         ...(run ? [`run ${run.name}`] : []),
@@ -713,16 +761,17 @@ async function reviewAndReport(
     view.stop();
     const reportInput: ReportInput = {
       prepared,
-      intent,
-      intentError,
-      reviewerResults,
-      compile,
+      plan,
+      planError,
+      lensResults,
+      dedupe,
+      verify,
       synthesis,
       sessions: view.sessions,
       debug: options.debug,
       runName: run?.name,
       reviewerSetup: formatModelEffort(reviewers.model, reviewers.effort),
-      only: options.only?.map((reviewer) => reviewer.id),
+      only: options.only?.map((lens) => lens.id),
     };
     report = renderReport(reportInput);
     if (options.output) {
@@ -732,23 +781,21 @@ async function reviewAndReport(
     } else {
       process.stdout.write(`\n${formatForStdout(report)}`);
     }
-    if (failed === reviewerResults.length) {
-      throw new Error("Every reviewer failed. See Limitations in the report.");
+    if (lensResults.length > 0 && failed === lensResults.length) {
+      throw new Error("Every review task failed. See Limitations in the report.");
     }
-    recordSafely(recording, view, () =>
-      run?.finish({ status: "completed", intent, synthesis, costUsd: view.costUsd, report }),
-    );
+    recordSafely(recording, view, () => run?.finish({ status: "completed", plan, synthesis, costUsd: view.costUsd, report }));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     recordSafely(recording, view, () =>
-      run?.finish({ status: "failed", error: message, intent, costUsd: view.costUsd, report }),
+      run?.finish({ status: "failed", error: message, plan, costUsd: view.costUsd, report }),
     );
     throw error;
   }
 }
 
 // Shown when clueless runs with no arguments. clueless help lists every option.
-export const QUICK_START = `Clueless reviews a committed branch: its approach, its defects and its design.
+export const QUICK_START = `Clueless reviews a committed branch for bugs, broken contracts and grounded structural issues.
 
   clueless review <branch> -o review.md   review a branch against the default branch
   clueless review --pr 123 -o review.md   review a pull request

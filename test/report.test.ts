@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import type { PreparedReview } from "../src/pipeline/prepare.ts";
+import { verifyStats } from "../src/pipeline/verify.ts";
 import { READING_GUIDE, renderReport, renderReportYaml, reportFormat, type ReportInput } from "../src/report.ts";
-import type { CompiledGroup, Finding } from "../src/schema.ts";
+import type { Finding, ReviewPlan, VerifiedGroup } from "../src/schema.ts";
 
 const prepared = {
   refs: { currentBranch: "feature", currentCommit: "a".repeat(40), baseBranch: "main", mergeBase: "c".repeat(40) },
@@ -11,8 +12,8 @@ const prepared = {
 } as unknown as PreparedReview;
 
 const finding: Finding = {
-  id: "design-1",
-  reviewerId: "design",
+  id: "correctness-1",
+  reviewerId: "correctness",
   level: "code",
   file: "src/cache.ts",
   lines: { start: 1, end: 2 },
@@ -26,51 +27,91 @@ const finding: Finding = {
   tradeoff: "No TTL support.",
 };
 
-const group: CompiledGroup = {
+const group: VerifiedGroup = {
   id: "G1",
   level: "code",
   priority: "medium",
   summary: "Adds a second cache.",
-  sourceFindingIds: ["design-1"],
+  sourceFindingIds: ["correctness-1"],
   decision: "Adds a custom cache.",
   evidence: ["src/cache.ts:1-2 reimplements eviction."],
   consequence: "Two caches to maintain.",
   tradeoff: "No TTL support.",
   remedies: ["Reuse the existing cache."],
   contradictions: [],
+  verdict: "keep",
+  verificationNote: "Eviction is copied from src/lru.ts:10.",
+  shown: true,
 };
 
-function input(groups: CompiledGroup[], runName?: string): ReportInput {
+const hiddenLow: VerifiedGroup = {
+  ...group,
+  id: "G2",
+  priority: "low",
+  summary: "Names the cache vaguely.",
+  verificationNote: "True, but minor.",
+  shown: false,
+};
+
+const dropped: VerifiedGroup = {
+  ...group,
+  id: "G3",
+  priority: "low",
+  summary: "Leaks the cache.",
+  verdict: "drop",
+  dropReason: "disproven",
+  verificationNote: "The cache is cleared on logout.",
+  shown: false,
+};
+
+const plan: ReviewPlan = {
+  outcome: "Cache account settings.",
+  requirements: [],
+  authorDesign: [],
+  constraints: [],
+  slices: [
+    { id: "cache", name: "Settings cache", summary: "The cache.", files: ["src/cache.ts"], contextFiles: [] },
+    { id: "loader", name: "Loader rename", summary: "The rename.", files: ["src/loader.ts"], contextFiles: [] },
+  ],
+  nonProductionFiles: [],
+  crossSliceNotes: [],
+  userSupplied: true,
+  pullRequest: { number: 42, url: "https://github.com/acme/app/pull/42", headCommit: "a".repeat(40) },
+};
+
+function input(groups: VerifiedGroup[], runName?: string): ReportInput {
   return {
     prepared,
     runName,
-    reviewerResults: [{ reviewerId: "design", status: "completed", findings: groups.length > 0 ? [finding] : [] }],
-    compile: { compiled: { groups } },
+    lensResults: [{ taskId: "correctness", reviewerId: "correctness", status: "completed", findings: groups.length > 0 ? [finding] : [] }],
+    dedupe: { groups },
+    verify: { groups, stats: verifyStats(groups), errors: [] },
     sessions: [],
   };
 }
 
-function report(groups: CompiledGroup[], runName?: string): string {
+function report(groups: VerifiedGroup[], runName?: string): string {
   return renderReport(input(groups, runName));
 }
 
-// A full run: a finding with an unverified location, a structure item, a failed reviewer and session costs.
+// A full run: a shown finding with an unverified location, a hidden low finding, a dropped one, a structure item,
+// a failed lens task and session costs.
 function fullInput(): ReportInput {
+  const groups = [{ ...group, cause: "No shared cache module." }, hiddenLow, dropped];
   return {
-    ...input([{ ...group, cause: "No shared cache module." }], "brave-otter-k7m"),
-    intent: {
-      outcome: "Cache account settings.",
-      requirements: [],
-      authorDesign: [],
-      otherGoals: ["Rename the settings loader."],
-      assumptions: [],
-      reach: { level: "extension", reason: "Adds a cache to an existing loader." },
-      pullRequest: { number: 42, url: "https://github.com/acme/app/pull/42", headCommit: "a".repeat(40) },
-    },
-    reviewerResults: [
-      { reviewerId: "design", status: "completed", findings: [{ ...finding, locationNote: "file has 1 line", assumptions: ["Settings change rarely."] }] },
-      { reviewerId: "defects", status: "failed", error: "timed out after 1200s" },
+    ...input(groups, "brave-otter-k7m"),
+    plan,
+    lensResults: [
+      {
+        taskId: "slice:cache:correctness",
+        reviewerId: "correctness",
+        sliceId: "cache",
+        status: "completed",
+        findings: [{ ...finding, locationNote: "file has 1 line", assumptions: ["Settings change rarely."] }],
+      },
+      { taskId: "structure", reviewerId: "structure", status: "failed", error: "timed out after 1200s" },
     ],
+    verify: { groups, stats: verifyStats(groups), errors: ["verify-2: timed out"] },
     synthesis: {
       items: [
         {
@@ -87,16 +128,23 @@ function fullInput(): ReportInput {
       ],
     },
     sessions: [
-      { name: "intent", turns: 2, tokens: 1000, costUsd: 0.1 },
-      { name: "design", turns: 4, tokens: 2000, costUsd: 0.2 },
+      { name: "plan", turns: 2, tokens: 1000, costUsd: 0.1 },
+      { name: "slice:cache:correctness", turns: 4, tokens: 2000, costUsd: 0.2 },
+      { name: "dedupe", turns: 1, tokens: 500, costUsd: 0.05 },
+      { name: "verify-1", turns: 3, tokens: 800, costUsd: 0.1 },
+      { name: "verify-2", turns: 3, tokens: 800, costUsd: 0.05 },
     ],
     reviewerSetup: "claude-opus-5-5 · medium effort",
-  } as unknown as ReportInput;
+  };
 }
 
 describe("report", () => {
   test("explains how to read the review when it has findings", () => {
     expect(report([group])).toContain(READING_GUIDE);
+  });
+
+  test("does not mention judgement in the guide", () => {
+    expect(READING_GUIDE).not.toContain("judgement");
   });
 
   test("names the run in the header, so a saved report says which run to label", () => {
@@ -106,22 +154,67 @@ describe("report", () => {
 
   test("leaves the guide out when there is nothing to act on", () => {
     expect(report([])).not.toContain("How to read this review");
+    expect(report([hiddenLow, dropped])).not.toContain("How to read this review");
   });
 });
 
 describe("markdown report", () => {
-  test("shows a finding's tags, fields and locations", () => {
+  test("shows only the shown findings, numbered from 1", () => {
     const markdown = renderReport(fullInput());
-    expect(markdown).toContain("### 1. Adds a second cache.\n\n`code` · `medium` · raised by design\n");
-    expect(markdown).toContain("**Cause:** No shared cache module.");
-    expect(markdown).toContain("**Locations:** `src/cache.ts:1-2` (unverified: file has 1 line)");
-    expect(markdown).toContain("**Assumptions:**\n\n- Settings change rarely.");
+    expect(markdown).toContain("### 1. Adds a second cache.");
+    expect(markdown).not.toContain("Names the cache vaguely.");
+    expect(markdown).not.toContain("Leaks the cache.");
+    expect(markdown).not.toContain("### 2.");
   });
 
-  test("lists sessions with results and costs", () => {
+  test("shows the intent, the slices, the finding count and the verification summary", () => {
     const markdown = renderReport(fullInput());
-    expect(markdown).toContain("Reviewers: claude-opus-5-5 · medium effort\n\n- intent: done · ~$0.10\n- design: 1 finding · ~$0.20\n- defects: failed\n");
-    expect(markdown).toContain("Estimated total: ~$0.30");
+    expect(markdown).toContain("**Intent (from PR #42):** Cache account settings.");
+    expect(markdown).toContain("**Slices:** Settings cache, Loader rename.");
+    expect(markdown).toContain("1 finding.");
+    expect(markdown).toContain("Verified 3 candidates: 1 shown, 1 low hidden, 1 dropped (1 disproven).");
+  });
+
+  test("leaves out the slices with one slice and the verification summary with nothing checked", () => {
+    const markdown = renderReport({ ...input([]), plan: { ...plan, slices: plan.slices.slice(0, 1) } });
+    expect(markdown).not.toContain("**Slices:**");
+    expect(markdown).not.toContain("Verified ");
+    expect(markdown).toContain("No findings.");
+  });
+
+  test("shows a finding's tags, fields, locations and verification note", () => {
+    const markdown = renderReport(fullInput());
+    expect(markdown).toContain("### 1. Adds a second cache.\n\n`code` · `medium` · raised by correctness\n");
+    expect(markdown).toContain("**Cause:** No shared cache module.");
+    expect(markdown).toContain("**Locations:** `src/cache.ts:1-2` (unverified: file has 1 line)");
+    expect(markdown).toContain("**Verified:** Eviction is copied from src/lru.ts:10.");
+    expect(markdown).toContain("**Assumptions:**\n\n- Settings change rarely.");
+    expect(markdown).not.toContain("judgement");
+  });
+
+  test("lists limitations, including hidden low-priority findings", () => {
+    const markdown = renderReport(fullInput());
+    expect(markdown).toContain("- Lens task structure failed: timed out after 1200s");
+    expect(markdown).toContain("verify-2: timed out");
+    expect(markdown).toContain("- 1 low-priority finding hidden. Pass --include-low to show them.");
+  });
+
+  test("lists the plan, lens, dedupe and verify sessions with results and costs", () => {
+    const markdown = renderReport(fullInput());
+    expect(markdown).toContain(
+      [
+        "Reviewers: claude-opus-5-5 · medium effort",
+        "",
+        "- plan: done · ~$0.10",
+        "- slice:cache:correctness: 1 finding · ~$0.20",
+        "- structure: failed",
+        "- dedupe: 3 candidates · ~$0.05",
+        "- verify-1: done · ~$0.10",
+        "- verify-2: failed · ~$0.05",
+        "- synthesis: 1 item",
+      ].join("\n"),
+    );
+    expect(markdown).toContain("Estimated total: ~$0.50");
   });
 });
 
@@ -138,12 +231,9 @@ describe("yaml report", () => {
       changed_files: 1,
       commits: 0,
       how_to_read: READING_GUIDE.replaceAll("**", ""),
-      intent: {
-        source: "from PR #42",
-        outcome: "Cache account settings.",
-        reach: { level: "extension", reason: "Adds a cache to an existing loader." },
-        other_goals: ["Rename the settings loader."],
-      },
+      intent: { source: "from PR #42", outcome: "Cache account settings." },
+      slices: ["Settings cache", "Loader rename"],
+      verification: { checked: 3, shown: 1, hidden_low: 1, dropped: 1, dropped_by_reason: { disproven: 1 } },
       structure: [
         {
           id: "S1",
@@ -164,9 +254,8 @@ describe("yaml report", () => {
           summary: "Adds a second cache.",
           level: "code",
           priority: "medium",
-          raised_by: ["design"],
+          raised_by: ["correctness"],
           pre_existing: false,
-          judgement: false,
           decision: "Adds a custom cache.",
           cause: "No shared cache module.",
           locations: ["src/cache.ts:1-2 (unverified: file has 1 line)"],
@@ -174,19 +263,27 @@ describe("yaml report", () => {
           consequence: "Two caches to maintain.",
           alternatives: ["Reuse the existing cache."],
           tradeoff: "No TTL support.",
+          verified: "Eviction is copied from src/lru.ts:10.",
           assumptions: ["Settings change rarely."],
         },
       ],
-      limitations: ["Reviewer defects failed: timed out after 1200s"],
+      limitations: [
+        "Lens task structure failed: timed out after 1200s",
+        "A verifier failed, its candidates are kept unverified: verify-2: timed out",
+        "1 low-priority finding hidden. Pass --include-low to show them.",
+      ],
       sessions: {
         reviewers: "claude-opus-5-5 · medium effort",
         list: [
-          { name: "intent", result: "done", cost_usd: 0.1 },
-          { name: "design", result: "1 finding", cost_usd: 0.2 },
-          { name: "defects", result: "failed" },
+          { name: "plan", result: "done", cost_usd: 0.1 },
+          { name: "slice:cache:correctness", result: "1 finding", cost_usd: 0.2 },
+          { name: "structure", result: "failed" },
+          { name: "dedupe", result: "3 candidates", cost_usd: 0.05 },
+          { name: "verify-1", result: "done", cost_usd: 0.1 },
+          { name: "verify-2", result: "failed", cost_usd: 0.05 },
           { name: "synthesis", result: "1 item" },
         ],
-        total_cost_usd: 0.3,
+        total_cost_usd: 0.5,
       },
     });
   });
@@ -197,6 +294,8 @@ describe("yaml report", () => {
     expect(yaml.how_to_read).toBeUndefined();
     expect(yaml.structure).toBeUndefined();
     expect(yaml.intent).toBeUndefined();
+    expect(yaml.slices).toBeUndefined();
+    expect(yaml.verification).toBeUndefined();
     expect(yaml.limitations).toEqual([]);
   });
 });
