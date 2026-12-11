@@ -1,0 +1,196 @@
+import { join } from "node:path";
+import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
+import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
+import { loadOutputContract, loadReviewerPrompt, loadV2BasePrompt, loadWritingRules, type ReviewerLens } from "../prompts.ts";
+import { ReviewerOutputSchema, type Finding, type ReviewPlan, type Slice } from "../schema.ts";
+import { describeChange, describePlan } from "./context.ts";
+import { checkLocation } from "./locations.ts";
+import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
+import { mapWithConcurrency } from "./reviewers.ts";
+import { describeSources, GIT_TOOLS, gitHistoryServer } from "./sources.ts";
+
+// Stage 2 of v2. Slice lenses run once per slice. Branch lenses run once, across every slice.
+export type LensScope = "slice" | "branch";
+export type LensId = ReviewerLens;
+export type Lens = { id: LensId; name: string; scope: LensScope };
+
+// Each lens reads its prompt from prompts/reviewers/<id>.md.
+export const LENSES: readonly Lens[] = [
+  { id: "correctness", name: "Correctness & failure", scope: "slice" },
+  { id: "contracts", name: "Contracts, intent & efficiency", scope: "slice" },
+  { id: "structure", name: "Structure & reuse", scope: "branch" },
+];
+
+export const LENS_EFFORT: EffortLevel = "medium";
+export const DEFAULT_LENS_CONCURRENCY = 10;
+const LENS_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
+
+const SINGLE_SLICE_GROUP = "Slice";
+const BRANCH_GROUP = "Whole branch";
+
+// The lenses with these ids, in LENSES order. Throws on an unknown name.
+export function selectLenses(names: readonly string[]): Lens[] {
+  const unknown = names.filter((name) => !LENSES.some((lens) => lens.id === name));
+  if (unknown.length > 0) {
+    throw new Error(`Unknown lens ${unknown.join(", ")}. Choose from ${LENSES.map((lens) => lens.id).join(", ")}.`);
+  }
+  return LENSES.filter((lens) => names.includes(lens.id));
+}
+
+// One review session. Slice tasks carry their slice, and their slice diff when the branch has several slices.
+export type ReviewTask = { id: string; label: string; group: string; lens: Lens; slice?: Slice; diffPath?: string };
+
+export function buildReviewTasks(
+  plan: ReviewPlan,
+  options: { lenses?: readonly Lens[]; sliceDiffs?: ReadonlyMap<string, string> } = {},
+): ReviewTask[] {
+  if (plan.slices.length === 0) return [];
+  const lenses = options.lenses ?? LENSES;
+  // With one slice, the slice is the branch, so ids and groups need no slice name.
+  const single = plan.slices.length === 1;
+  const sliceTasks = plan.slices.flatMap((slice) =>
+    lenses
+      .filter((lens) => lens.scope === "slice")
+      .map((lens) => ({
+        id: single ? lens.id : `slice:${slice.id}:${lens.id}`,
+        label: lens.id,
+        group: single ? SINGLE_SLICE_GROUP : slice.name,
+        lens,
+        slice,
+        diffPath: options.sliceDiffs?.get(slice.id),
+      })),
+  );
+  const branchTasks = lenses
+    .filter((lens) => lens.scope === "branch")
+    .map((lens) => ({ id: lens.id, label: lens.id, group: BRANCH_GROUP, lens }));
+  return [...sliceTasks, ...branchTasks];
+}
+
+// The same text for every review session in a run, byte for byte, so the API caches it once. Verifiers reuse it too.
+// Everything that differs between tasks goes in the first message instead.
+export function sharedV2ReviewPrompt(prepared: PreparedReview, plan: ReviewPlan | undefined, diff: string): string {
+  const parts = [
+    loadV2BasePrompt(),
+    loadOutputContract(),
+    loadWritingRules(),
+    describeChange(prepared, diff),
+    describeSources({ baseDir: prepared.baseSnapshot.dir, dependencyDirs: prepared.dependencyDirs }),
+    describePlan(plan),
+  ];
+  return `${parts.map((part) => part.trimEnd()).join("\n\n")}\n`;
+}
+
+export function lensRequest(task: ReviewTask): string {
+  const { slice } = task;
+  const scope = slice
+    ? [
+        `Review the slice "${slice.name}". ${slice.summary}`,
+        "",
+        "You own these changed files:",
+        ...slice.files.map((path) => `- ${path}`),
+        ...(slice.contextFiles.length > 0
+          ? ["", "Read these related tests and docs as context:", ...slice.contextFiles.map((path) => `- ${path}`)]
+          : []),
+        ...(task.diffPath
+          ? [
+              "",
+              `Read this slice's diff at ${task.diffPath} first. You may still read callers, base code and dependencies anywhere in the readable sources.`,
+            ]
+          : []),
+      ]
+    : ["Review the whole branch, across every slice. Use the change map and the diff in the system prompt."];
+  return [loadReviewerPrompt(task.lens.id).trimEnd(), "", ...scope].join("\n");
+}
+
+export type LensResult =
+  | { taskId: string; reviewerId: LensId; sliceId?: string; status: "completed"; findings: Finding[] }
+  | { taskId: string; reviewerId: LensId; sliceId?: string; status: "failed"; error: string };
+
+export function collectLensFindings(results: readonly LensResult[]): Finding[] {
+  return results.flatMap((result) => (result.status === "completed" ? result.findings : []));
+}
+
+export type LensSession = {
+  sharedPrompt: string;
+  profile?: SessionProfile;
+  // Set on the first task only. Its first reply means the shared prompt is cached.
+  onFirstReply?: () => void;
+};
+
+export type RunLensesOptions = {
+  // Defaults to every lens.
+  lenses?: readonly Lens[];
+  sliceDiffs?: ReadonlyMap<string, string>;
+  profile?: SessionProfile;
+  // Defaults to DEFAULT_LENS_CONCURRENCY.
+  concurrency?: number;
+  onStart?: (task: ReviewTask) => void;
+  onEnd?: (task: ReviewTask, result: LensResult) => void;
+  // Replaces the review session. Tests use it.
+  runTask?: (task: ReviewTask, session: LensSession) => Promise<LensResult>;
+};
+
+function taskRef(task: ReviewTask) {
+  return { taskId: task.id, reviewerId: task.lens.id, ...(task.slice ? { sliceId: task.slice.id } : {}) };
+}
+
+function lensTaskRunner(prepared: PreparedReview) {
+  return async (task: ReviewTask, session: LensSession): Promise<LensResult> => {
+    const { output } = await runSession({
+      name: task.id,
+      systemPrompt: session.sharedPrompt,
+      prompt: lensRequest(task),
+      onFirstReply: session.onFirstReply,
+      schema: ReviewerOutputSchema,
+      effort: LENS_EFFORT,
+      limits: LENS_LIMITS,
+      profile: session.profile,
+      readableDir: prepared.snapshot.dir,
+      alsoReadable: [prepared.baseSnapshot.dir, ...prepared.dependencyDirs],
+      extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS },
+    });
+    // Task ids are unique in a run, so finding ids are too, even when two slices run the same lens.
+    const findings = await Promise.all(
+      output.findings.map(async (reviewerFinding, index) => {
+        const finding: Finding = { ...reviewerFinding, id: `${task.id}-${index + 1}`, reviewerId: task.lens.id };
+        const locationNote = await checkLocation(prepared.snapshot.dir, finding);
+        return locationNote ? { ...finding, locationNote } : finding;
+      }),
+    );
+    return { ...taskRef(task), status: "completed", findings };
+  };
+}
+
+// Runs the tasks from one queue. Requests sent before the shared prompt is cached all miss the cache, so the first
+// task goes alone. The others wait for its first reply, or for it to end.
+export async function runLenses(
+  prepared: PreparedReview,
+  plan: ReviewPlan,
+  options: RunLensesOptions = {},
+): Promise<{ results: LensResult[]; sharedPrompt: string }> {
+  const diff = await Bun.file(join(prepared.snapshot.dir, DIFF_PATH)).text();
+  const sharedPrompt = sharedV2ReviewPrompt(prepared, plan, diff);
+  const tasks = buildReviewTasks(plan, { lenses: options.lenses, sliceDiffs: options.sliceDiffs });
+  const runTask = options.runTask ?? lensTaskRunner(prepared);
+  const [first] = tasks;
+  const { promise: cached, resolve: markCached } = Promise.withResolvers<void>();
+  const results = await mapWithConcurrency(tasks, options.concurrency ?? DEFAULT_LENS_CONCURRENCY, async (task) => {
+    const warming = task === first;
+    options.onStart?.(task);
+    if (!warming) await cached;
+    let result: LensResult;
+    try {
+      result = await runTask(task, {
+        sharedPrompt,
+        profile: options.profile,
+        ...(warming ? { onFirstReply: markCached } : {}),
+      });
+    } catch (error) {
+      result = { ...taskRef(task), status: "failed", error: error instanceof Error ? error.message : String(error) };
+    }
+    if (warming) markCached();
+    options.onEnd?.(task, result);
+    return result;
+  });
+  return { results, sharedPrompt };
+}

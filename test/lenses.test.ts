@@ -1,0 +1,354 @@
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import * as agent from "../src/agent.ts";
+import { MAX_INLINE_DIFF_CHARS } from "../src/pipeline/context.ts";
+import {
+  buildReviewTasks,
+  collectLensFindings,
+  DEFAULT_LENS_CONCURRENCY,
+  LENS_EFFORT,
+  LENSES,
+  lensRequest,
+  runLenses,
+  selectLenses,
+  sharedV2ReviewPrompt,
+  type LensResult,
+  type ReviewTask,
+} from "../src/pipeline/lenses.ts";
+import { DIFF_PATH, type PreparedReview } from "../src/pipeline/prepare.ts";
+import { loadReviewerPrompt, loadV2BasePrompt } from "../src/prompts.ts";
+import type { Finding, ReviewerFinding, ReviewPlan, Slice } from "../src/schema.ts";
+
+function slice(id: string, files: string[], contextFiles: string[] = []): Slice {
+  return { id, name: `${id} name`, summary: `The ${id} slice.`, files, contextFiles };
+}
+
+function plan(slices: Slice[], overrides: Partial<ReviewPlan> = {}): ReviewPlan {
+  return {
+    outcome: "Customers can pay by card.",
+    requirements: [],
+    authorDesign: [],
+    constraints: [],
+    slices,
+    nonProductionFiles: [],
+    crossSliceNotes: [],
+    userSupplied: false,
+    ...overrides,
+  };
+}
+
+function reviewerFinding(overrides: Partial<ReviewerFinding> = {}): ReviewerFinding {
+  return {
+    level: "code",
+    file: "app.ts",
+    lines: { start: 1, end: 2 },
+    challengedDecision: "Adds a constant.",
+    evidence: "app.ts:1",
+    checked: [],
+    assumptions: [],
+    preExisting: false,
+    consequence: "Nothing.",
+    alternative: "Remove it.",
+    tradeoff: "None.",
+    ...overrides,
+  };
+}
+
+let folder: string;
+let prepared: PreparedReview;
+
+beforeAll(async () => {
+  folder = mkdtempSync(join(tmpdir(), "clueless-lenses-test-"));
+  await Bun.write(join(folder, DIFF_PATH), "diff --git a/app.ts b/app.ts\n+const added = 1;\n");
+  await Bun.write(join(folder, "app.ts"), "const added = 1;\nconst other = 2;\nconst third = 3;\n");
+  prepared = {
+    repoPath: folder,
+    refs: { currentBranch: "feature", currentCommit: "abc", baseBranch: "main", baseCommit: "def", mergeBase: "def" },
+    snapshot: { dir: folder, commit: "abc", excludedPaths: [] },
+    baseSnapshot: { dir: join(folder, "base"), commit: "def", excludedPaths: [] },
+    changedFiles: [{ status: "modified", path: "app.ts" }],
+    excludedChangedFiles: [],
+    commits: [{ subject: "Add a constant" }],
+    dependencyDirs: [],
+  } as unknown as PreparedReview;
+});
+
+afterAll(() => rmSync(folder, { recursive: true, force: true }));
+
+describe("LENSES", () => {
+  test("has two slice lenses and one branch lens, at medium effort", () => {
+    expect(LENSES.map((lens) => [lens.id, lens.scope])).toEqual([
+      ["correctness", "slice"],
+      ["contracts", "slice"],
+      ["structure", "branch"],
+    ]);
+    expect(LENS_EFFORT).toBe("medium");
+    expect(DEFAULT_LENS_CONCURRENCY).toBe(10);
+  });
+});
+
+describe("selectLenses", () => {
+  test("returns lenses in canonical order without duplicates", () => {
+    expect(selectLenses(["structure", "correctness", "structure"]).map((lens) => lens.id)).toEqual(["correctness", "structure"]);
+  });
+
+  test("throws on unknown names and lists the valid choices", () => {
+    expect(() => selectLenses(["correctness", "defects", "slop"])).toThrow(
+      "Unknown lens defects, slop. Choose from correctness, contracts, structure.",
+    );
+  });
+});
+
+describe("buildReviewTasks", () => {
+  test("makes no tasks for a branch with no slices", () => {
+    expect(buildReviewTasks(plan([]))).toEqual([]);
+  });
+
+  test("one slice uses lens ids and the Slice group, with no slice diff", () => {
+    const only = slice("all", ["app.ts"]);
+    const tasks = buildReviewTasks(plan([only]));
+    expect(tasks.map(({ id, label, group }) => ({ id, label, group }))).toEqual([
+      { id: "correctness", label: "correctness", group: "Slice" },
+      { id: "contracts", label: "contracts", group: "Slice" },
+      { id: "structure", label: "structure", group: "Whole branch" },
+    ]);
+    expect(tasks[0]?.slice).toBe(only);
+    expect(tasks[0]?.diffPath).toBeUndefined();
+    expect(tasks[2]?.slice).toBeUndefined();
+  });
+
+  test("several slices get a task per slice lens, then the branch lenses", () => {
+    const billing = slice("billing", ["billing.ts"]);
+    const api = slice("api", ["api.ts"]);
+    const sliceDiffs = new Map([
+      ["billing", ".clueless/slices/billing.diff"],
+      ["api", ".clueless/slices/api.diff"],
+    ]);
+    const tasks = buildReviewTasks(plan([billing, api]), { sliceDiffs });
+    expect(tasks.map(({ id, label, group, diffPath }) => ({ id, label, group, diffPath }))).toEqual([
+      { id: "slice:billing:correctness", label: "correctness", group: "billing name", diffPath: ".clueless/slices/billing.diff" },
+      { id: "slice:billing:contracts", label: "contracts", group: "billing name", diffPath: ".clueless/slices/billing.diff" },
+      { id: "slice:api:correctness", label: "correctness", group: "api name", diffPath: ".clueless/slices/api.diff" },
+      { id: "slice:api:contracts", label: "contracts", group: "api name", diffPath: ".clueless/slices/api.diff" },
+      { id: "structure", label: "structure", group: "Whole branch", diffPath: undefined },
+    ]);
+    expect(tasks[2]?.slice).toBe(api);
+  });
+
+  test("runs only the selected lenses", () => {
+    const slices = [slice("billing", ["billing.ts"]), slice("api", ["api.ts"])];
+    expect(buildReviewTasks(plan(slices), { lenses: selectLenses(["contracts"]) }).map((task) => task.id)).toEqual([
+      "slice:billing:contracts",
+      "slice:api:contracts",
+    ]);
+    expect(buildReviewTasks(plan(slices), { lenses: selectLenses(["structure"]) }).map((task) => task.id)).toEqual(["structure"]);
+  });
+});
+
+describe("sharedV2ReviewPrompt", () => {
+  const reviewPlan = plan([slice("all", ["app.ts"])], { constraints: ["Do not add foreign keys."] });
+
+  test("holds the base prompt, the inline diff and the plan constraints", () => {
+    const shared = sharedV2ReviewPrompt(prepared, reviewPlan, "+const added = 1;\n");
+    expect(shared.startsWith(loadV2BasePrompt().trimEnd())).toBe(true);
+    expect(shared).toContain("<diff>\n+const added = 1;\n</diff>");
+    expect(shared).toContain("- Do not add foreign keys.");
+    expect(shared).toContain("## Other sources");
+    expect(shared.endsWith("\n")).toBe(true);
+  });
+
+  test("leaves a diff that is too large in its file", () => {
+    const shared = sharedV2ReviewPrompt(prepared, reviewPlan, "x".repeat(MAX_INLINE_DIFF_CHARS + 1));
+    expect(shared).not.toContain("<diff>");
+    expect(shared).toContain(`is in ${DIFF_PATH}. Read it first.`);
+  });
+
+  test("is the same for every task and holds no lens prompt", () => {
+    const shared = sharedV2ReviewPrompt(prepared, reviewPlan, "+x\n");
+    expect(sharedV2ReviewPrompt(prepared, reviewPlan, "+x\n")).toBe(shared);
+    for (const lens of LENSES) expect(shared).not.toContain(loadReviewerPrompt(lens.id).split("\n")[0] ?? "");
+  });
+
+  test("works without a plan", () => {
+    expect(sharedV2ReviewPrompt(prepared, undefined, "+x\n")).toContain("No review plan is available.");
+  });
+});
+
+describe("lensRequest", () => {
+  test("a slice task names its slice, files, context files and slice diff", () => {
+    const billing = slice("billing", ["billing.ts", "invoice.ts"], ["billing.test.ts"]);
+    const [task] = buildReviewTasks(plan([billing, slice("api", ["api.ts"])]), {
+      sliceDiffs: new Map([["billing", ".clueless/slices/billing.diff"]]),
+    });
+    const request = lensRequest(task!);
+    expect(request.startsWith(loadReviewerPrompt("correctness"))).toBe(true);
+    expect(request).toContain("billing name");
+    expect(request).toContain("The billing slice.");
+    expect(request).toContain("- billing.ts\n- invoice.ts");
+    expect(request).toContain("- billing.test.ts");
+    expect(request).toContain(".clueless/slices/billing.diff");
+  });
+
+  test("a slice task without context files or a slice diff leaves them out", () => {
+    const [task] = buildReviewTasks(plan([slice("all", ["app.ts"])]));
+    const own = lensRequest(task!).slice(loadReviewerPrompt("correctness").length);
+    expect(own).toContain("- app.ts");
+    expect(own).not.toContain("context");
+    expect(own).not.toContain(".clueless/slices");
+  });
+
+  test("a branch task reviews the whole branch", () => {
+    const tasks = buildReviewTasks(plan([slice("billing", ["billing.ts"]), slice("api", ["api.ts"])]));
+    const request = lensRequest(tasks.find((task) => task.id === "structure")!);
+    expect(request.startsWith(loadReviewerPrompt("structure"))).toBe(true);
+    const own = request.slice(loadReviewerPrompt("structure").length);
+    expect(own).toContain("whole branch");
+    expect(own).not.toContain("billing.ts");
+  });
+});
+
+describe("collectLensFindings", () => {
+  test("joins findings from completed tasks in order and skips failures", () => {
+    const finding = (id: string) => ({ id }) as Finding;
+    const results: LensResult[] = [
+      { taskId: "a", reviewerId: "correctness", status: "completed", findings: [finding("a-1"), finding("a-2")] },
+      { taskId: "b", reviewerId: "contracts", status: "failed", error: "boom" },
+      { taskId: "c", reviewerId: "structure", status: "completed", findings: [finding("c-1")] },
+    ];
+    expect(collectLensFindings(results).map((f) => f.id)).toEqual(["a-1", "a-2", "c-1"]);
+  });
+});
+
+describe("runLenses", () => {
+  const twoSlices = plan([slice("billing", ["billing.ts"]), slice("api", ["api.ts"])]);
+  let spy: ReturnType<typeof spyOn> | undefined;
+  afterEach(() => spy?.mockRestore());
+
+  function fakeRunner(events: string[], options: { fail?: string } = {}) {
+    return async (task: ReviewTask, session: { onFirstReply?: () => void }): Promise<LensResult> => {
+      events.push(`start ${task.id}`);
+      await Bun.sleep(10);
+      if (task.id === options.fail) {
+        events.push(`end ${task.id}`);
+        throw new Error("rate limited");
+      }
+      events.push(`reply ${task.id}`);
+      session.onFirstReply?.();
+      await Bun.sleep(10);
+      events.push(`end ${task.id}`);
+      return { taskId: task.id, reviewerId: task.lens.id, status: "completed", findings: [] };
+    };
+  }
+
+  test("runs at most --concurrency tasks at once", async () => {
+    const events: string[] = [];
+    await runLenses(prepared, twoSlices, { concurrency: 2, runTask: fakeRunner(events) });
+    let running = 0;
+    let most = 0;
+    for (const event of events) {
+      if (event.startsWith("start")) running++;
+      if (event.startsWith("end")) running--;
+      most = Math.max(most, running);
+    }
+    expect(most).toBe(2);
+  });
+
+  test("the first task replies before the other tasks start, and results keep task order", async () => {
+    const events: string[] = [];
+    const { results, sharedPrompt } = await runLenses(prepared, twoSlices, { runTask: fakeRunner(events) });
+    const firstReply = events.indexOf("reply slice:billing:correctness");
+    expect(events[0]).toBe("start slice:billing:correctness");
+    for (const id of ["slice:billing:contracts", "slice:api:correctness", "slice:api:contracts", "structure"]) {
+      expect(events.indexOf(`start ${id}`)).toBeGreaterThan(firstReply);
+    }
+    expect(results.map((result) => result.taskId)).toEqual(buildReviewTasks(twoSlices).map((task) => task.id));
+    expect(sharedPrompt).toBe(sharedV2ReviewPrompt(prepared, twoSlices, await Bun.file(join(folder, DIFF_PATH)).text()));
+  });
+
+  test("a failed first task still lets the others start, and its error stays in its own result", async () => {
+    const events: string[] = [];
+    const { results } = await runLenses(prepared, twoSlices, {
+      runTask: fakeRunner(events, { fail: "slice:billing:correctness" }),
+    });
+    expect(results[0]).toEqual({
+      taskId: "slice:billing:correctness",
+      reviewerId: "correctness",
+      sliceId: "billing",
+      status: "failed",
+      error: "rate limited",
+    });
+    expect(results.slice(1).every((result) => result.status === "completed")).toBe(true);
+    expect(events.indexOf("start slice:api:correctness")).toBeGreaterThan(events.indexOf("end slice:billing:correctness"));
+  });
+
+  test("a failed branch task has no slice id", async () => {
+    const { results } = await runLenses(prepared, twoSlices, { runTask: fakeRunner([], { fail: "structure" }) });
+    expect(results.at(-1)).toEqual({ taskId: "structure", reviewerId: "structure", status: "failed", error: "rate limited" });
+  });
+
+  test("calls onStart and onEnd for each task", async () => {
+    const started: string[] = [];
+    const ended: string[] = [];
+    await runLenses(prepared, twoSlices, {
+      runTask: fakeRunner([]),
+      onStart: (task) => started.push(task.id),
+      onEnd: (task, result) => ended.push(`${task.id}:${result.status}`),
+    });
+    expect(started.toSorted()).toEqual(buildReviewTasks(twoSlices).map((task) => task.id).toSorted());
+    expect(ended).toHaveLength(5);
+    expect(ended.every((entry) => entry.endsWith(":completed"))).toBe(true);
+  });
+
+  test("the default runner sends the shared prompt and the lens request, and gives findings unique ids", async () => {
+    const inputs: agent.SessionInput<never>[] = [];
+    spy = spyOn(agent, "runSession").mockImplementation((async (input: agent.SessionInput<never>) => {
+      inputs.push(input);
+      input.onFirstReply?.();
+      const findings = input.name === "structure"
+        ? [reviewerFinding({ lines: { start: 1, end: 99 } })]
+        : [reviewerFinding(), reviewerFinding({ file: "missing.ts" })];
+      return { output: { findings }, costUsd: 0, durationMs: 0 };
+    }) as unknown as typeof agent.runSession);
+
+    const { results, sharedPrompt } = await runLenses(prepared, twoSlices, {
+      sliceDiffs: new Map([["billing", ".clueless/slices/billing.diff"]]),
+    });
+    const tasks = buildReviewTasks(twoSlices, { sliceDiffs: new Map([["billing", ".clueless/slices/billing.diff"]]) });
+
+    expect(inputs.map((input) => input.name).toSorted()).toEqual(tasks.map((task) => task.id).toSorted());
+    for (const input of inputs) {
+      const task = tasks.find((candidate) => candidate.id === input.name)!;
+      expect(input.systemPrompt).toBe(sharedPrompt);
+      expect(input.prompt).toBe(lensRequest(task));
+      expect(input.effort).toBe(LENS_EFFORT);
+      expect(input.readableDir).toBe(folder);
+      expect(input.alsoReadable).toEqual([join(folder, "base")]);
+      expect(input.limits).toEqual({ maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 });
+      expect(input.extraTools?.names.length).toBeGreaterThan(0);
+    }
+
+    const findings = collectLensFindings(results);
+    const ids = findings.map((finding) => finding.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(ids).toContain("slice:billing:correctness-1");
+    expect(ids).toContain("slice:api:correctness-2");
+    expect(ids).toContain("structure-1");
+    expect(results[0]).toMatchObject({ taskId: "slice:billing:correctness", reviewerId: "correctness", sliceId: "billing" });
+    expect(results.at(-1)).not.toHaveProperty("sliceId");
+
+    const byId = new Map(findings.map((finding) => [finding.id, finding]));
+    expect(byId.get("slice:api:contracts-1")?.reviewerId).toBe("contracts");
+    expect(byId.get("slice:api:contracts-1")?.locationNote).toBeUndefined();
+    expect(byId.get("slice:api:contracts-2")?.locationNote).toBe("file is not in the reviewed snapshot");
+    expect(byId.get("structure-1")?.locationNote).toBe("file has 3 lines, so this range may be wrong");
+  });
+
+  test("a branch with no slices runs nothing", async () => {
+    const events: string[] = [];
+    const { results } = await runLenses(prepared, plan([]), { runTask: fakeRunner(events) });
+    expect(results).toEqual([]);
+    expect(events).toEqual([]);
+  });
+});
