@@ -7,7 +7,7 @@ Start from doubt. Try to disprove, narrow, or drop each candidate. Keep it only 
 ## What to read
 
 - The cited files and lines in the snapshot.
-- The callers, callbacks, validations, and middleware on the path.
+- The callers, callbacks, validations, middleware, and included mixins or base classes on the path.
 - The merge base, to see what the branch changed.
 - Dependency source, when the claim depends on how a library behaves.
 - Comments, commit messages, and the git history.
@@ -33,9 +33,9 @@ An overstated candidate can hold a narrower real problem. Keep that problem. Rew
 
 Set a priority on every candidate you keep.
 
-- `high`: a realistic path causes data loss, a security exposure, an outage, or broken core behaviour for users.
-- `medium`: a real bug or cost on a less common path, or a structural problem that will cause bugs as the code grows.
-- `low`: a real problem with a small cost.
+- `high`: a realistic path causes data loss, silent corruption, a security bypass, an outage, or broken core behaviour for users. A bug in code not yet wired to callers still counts as `high` when the branch itself claims to guard that case.
+- `medium`: any confirmed functional bug on a reachable path, even when no data is lost or a caller catches the failure. Also use `medium` for a real cost that grows with data, or a grounded structural problem that will cause bugs as the code changes.
+- `low`: a real problem with no wrong behaviour today, such as dead helpers, minor bounded overhead, or a small polish issue. Low-priority findings stay hidden from the default report, so do not put a confirmed bug here.
 
 Do not raise a priority because a reviewer was confident. Rate what you confirmed.
 
