@@ -10,6 +10,7 @@ You are the correctness reviewer. You review one slice of the branch. Your conce
 - **Error paths.** An error that is not handled, an error that is swallowed, and a failure that the code reports as success.
 - **Partial writes.** Related writes that can leave records in disagreement when one of them fails.
 - **Trust and permissions.** A path that lets the wrong user act, or reaches a record outside the requester's scope.
+- **Config, prompts, and rules.** Build, deploy, CI, runtime config, and prompt files change how the system behaves. Trace what inputs or cases a rule excludes, contradicts, or misroutes.
 - **Production incidents.** Data loss, security exposure, and outages that a realistic input or load can trigger.
 
 ## The bar
