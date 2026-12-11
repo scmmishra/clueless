@@ -1,7 +1,7 @@
 {
   "name": "clueless",
   "version": "0.2.19",
-  "description": "Code-review CLI that questions the implementation approach",
+  "description": "Code-review CLI that catches bugs, contract mismatches, and grounded structural issues",
   "private": true,
   "type": "module",
   "bin": {

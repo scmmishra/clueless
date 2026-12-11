@@ -1,8 +1,6 @@
 # Clueless
 
-Clueless gives a branch a second guess. It asks whether a change takes the right approach, not whether the code has bugs.
-
-Coding agents write code that works. Working code can still solve the wrong problem, use the wrong mechanism, or carry complexity nobody needs. Ordinary review accepts the change's framing, so it rarely catches this.
+Clueless is a code review agent for committed git branches and pull requests. It looks for bugs, broken contracts, failure modes, and efficiency traps in every changed file. It also reports structure and reuse problems, but only when it can ground them in the code. A verifier checks every finding against the codebase before the report. Findings the verifier cannot confirm are dropped, and so are nits.
 
 ## Install and update
 
@@ -18,7 +16,7 @@ To update, run `clueless upgrade`. It replaces the binary with the latest releas
 
 Clueless tells you when to update. After a review, it says when a newer release exists or the agent skill is out of date. It reads the latest release and skill from GitHub at most once a day. After an upgrade, it says which agents do not have the skill yet.
 
-To let Claude Code or Codex run Clueless for you, install the agent skill. It tells the agent to ask before it runs a review, to check the findings, and to label them:
+To let Claude Code or Codex run Clueless for you, install the agent skill. It tells the agent to ask before it runs a review and to check the findings:
 
 ```sh
 clueless skill install
@@ -30,14 +28,13 @@ The skill is read from `main` on GitHub, so a skill fix needs no new release. `c
 
 ## How it works
 
-1. Exports the branch and its merge base into read-only snapshots.
-2. States the change's intent, from the pull request or `--intent`.
-3. Runs thirteen reviewers that overlap on purpose. Two judge the approach: one designs its own approach before comparing, and one runs a failure-mode pre-mortem. Three are broad: defects, design decay, and the health of the codebase around the change. Eight go deep on one concern: structure, efficiency, contracts, reuse, defensiveness, intent fit, readability, and slop. Besides the branch snapshot, reviewers can read the merge base, the git history up to the reviewed commit, and the dependency source installed for the repo. All of it is read from this machine.
-4. Groups their findings.
-5. Looks across the groups for one cause behind several of them, and for recommendations that conflict.
-6. Prints a Markdown report.
+1. **Snapshot.** Exports the branch and its merge base into read-only snapshots, with the diff. It also finds the dependency source installed for the repo.
+2. **Plan and slice.** States the change's intent, from the pull request or `--intent`. Lists the constraints the author states and the rules from the repo's guidance files, such as `CLAUDE.md` and `AGENTS.md`. Groups every changed file into slices of files that belong together. A small branch gets one slice. A large branch gets several.
+3. **Review.** Runs three lenses in parallel. `correctness` and `contracts` run once for each slice. `structure` runs once across the whole branch. Besides the branch snapshot, every lens can read the merge base, the git history up to the reviewed commit, and the dependency source. All of it is read from this machine.
+4. **Dedupe and verify.** Merges findings that describe the same problem. Then read-only verifiers run in parallel. They check each finding against the code, the dependencies, and the git history. They try to disprove it, narrow it, or drop it. A verifier sets the priority of each finding it keeps. The report hides low-priority findings by default.
+5. **Synthesize and report.** When three or more verified findings remain, a synthesis step looks for one cause behind several of them. Then Clueless writes a Markdown or YAML report, with findings ordered by priority.
 
-Treat findings as questions, not verdicts.
+The lenses overlap on purpose. Each one is another chance to catch an issue, and dedupe merges the duplicates.
 
 ## Usage
 
@@ -52,14 +49,15 @@ clueless review my-branch -o review.md
 - Clueless never fetches. Before a run it warns when your local base is behind its upstream, when the base was last fetched more than a day ago, and when you have uncommitted files that the review leaves out.
 - `-o <file>` writes the report to a file. Without it, the report goes to stdout. A `.yml` or `.yaml` file gets the report as YAML, with the same content. Any other file gets Markdown.
 - `--intent "<text>"` replaces the pull request description.
-- `--debug` runs a cheap Haiku pass to test the setup.
-- `--model sonnet` runs the specialists on another model. It accepts `opus`, `sonnet`, `haiku` or a full model ID. The default is `opus`.
-- `--reasoning high` sets the specialists' effort: `low`, `medium`, `high`, `xhigh` or `max`. The default is `medium`.
-- `--only contracts,reuse` runs only those reviewers. It also takes a layer: `approach`, `generalists` or `specialists`. Use it to test part of the panel without paying for a full review.
-- `--concurrency 13` sets how many reviewers run at once, from 1 to the number of reviewers. The default runs every reviewer at once, for the shortest run. Lower it if a run hits rate limits. It changes timing only, not the review.
-- `--keep-sessions` keeps each session's transcript in `~/.claude/projects`, with every file the reviewers read and searched. The run's history records each session's ID, which is the transcript's file name.
-- `--no-synthesis` skips the synthesis step, which looks for larger problems behind several findings. Use it when the change needs no structural review.
-- A run reuses the intent brief of an earlier run on the same commit and PR description. `--fresh-intent` infers it again.
+- `--only correctness,contracts` runs only those lenses. The lenses are `correctness`, `contracts` and `structure`. Use it to test part of the review without paying for a full one.
+- `--include-low` shows the low-priority findings the verifier kept. The report hides them by default.
+- `--model sonnet` runs the lenses and verifiers on another model. It accepts `opus`, `sonnet`, `haiku` or a full model ID. The default is `opus`.
+- `--reasoning high` sets the lenses' effort: `low`, `medium`, `high`, `xhigh` or `max`. The default is `medium`.
+- `--concurrency 10` sets how many lens or verifier sessions run at once. The default is 10. Lower it if a run hits rate limits. It changes timing only, not the review.
+- `--fresh-intent` plans the review again. Without it, a run reuses the plan of an earlier run on the same commit and PR description.
+- `--no-synthesis` skips the synthesis step.
+- `--debug` runs every session on Haiku at the lowest effort, to test the setup cheaply.
+- `--keep-sessions` keeps each session's transcript in `~/.claude/projects`, with every file the sessions read and searched. The run's history records each session's ID, which is the transcript's file name.
 - A full review uses from a few hundred thousand tokens on a small change to over a million on a large branch, and takes a few minutes.
 
 Every run is recorded in `~/.clueless/history.sqlite`.
@@ -87,4 +85,4 @@ Feedback goes to a comment on your open feedback issue in this repository, or a 
 
 `bun run build` compiles `dist/clueless-darwin-arm64`. Bump the version in `package.json` and push to `main` to publish a release.
 
-See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) for the skills and techniques the specialists build on.
+See [ACKNOWLEDGEMENTS.md](ACKNOWLEDGEMENTS.md) for the skills and techniques the prompts build on.
