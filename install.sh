@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs Clueless from the latest GitHub release, or updates an existing install.
 #
-#   gh api repos/scmmishra/clueless/contents/install.sh -H "Accept: application/vnd.github.raw" | bash
+#   curl -fsSL https://raw.githubusercontent.com/scmmishra/clueless/main/install.sh | bash
 #
 # Set CLUELESS_INSTALL_DIR to install somewhere other than ~/.local/bin.
 set -euo pipefail
@@ -24,7 +24,7 @@ warn() {
 command -v gh > /dev/null || fail "Install the GitHub CLI first: https://cli.github.com"
 gh auth status --hostname github.com > /dev/null 2>&1 || fail "Log in to the GitHub CLI first: gh auth login"
 
-tag="$(gh release view -R "$REPO" --json tagName --jq .tagName)" || fail "Could not read the latest release of $REPO. Check that you have access to the repository."
+tag="$(gh release view -R "$REPO" --json tagName --jq .tagName)" || fail "Could not read the latest release of $REPO."
 
 # Download into a temporary folder first, so a failed download leaves the installed binary in place.
 tmp="$(mktemp -d)"
