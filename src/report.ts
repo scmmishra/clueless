@@ -33,11 +33,18 @@ const MAX_TERMINAL_COLUMNS = 100;
 const DEBUG_NOTICE = "**Debug run: Haiku at the lowest effort. Not a real review.**";
 // People and agents both read the report, and neither knows Clueless's conventions. Shown only when there is something
 // to act on.
-export const READING_GUIDE = [
-  "**How to read this review.** A verifier checked each finding against the code, and findings are ordered by priority.",
-  "Start with Structure, if present: it names the larger problems behind several findings, and fixing one can remove or",
-  "shrink those findings. A verifier can still be wrong, so check each finding against the code before acting on it.",
-].join(" ");
+// When a verifier failed, the guide does not claim that every finding was checked.
+export function readingGuide(stats: Pick<VerifyStats, "unverified">): string {
+  return [
+    "**How to read this review.**",
+    stats.unverified > 0
+      ? "A verifier checked each finding against the code, except the ones kept unverified."
+      : "A verifier checked each finding against the code.",
+    "Findings are ordered by priority.",
+    "Start with Structure, if present: it names the larger problems behind several findings, and fixing one can remove or",
+    "shrink those findings. A verifier can still be wrong, so check each finding against the code before acting on it.",
+  ].join(" ");
+}
 
 export function renderReport(input: ReportInput): string {
   const { prepared } = input;
@@ -53,7 +60,7 @@ export function renderReport(input: ReportInput): string {
     `Reviewed ${refs.currentBranch} (${short(refs.currentCommit)}) against ${refs.baseBranch} (merge base ${short(refs.mergeBase)}).`,
     `${plural(prepared.changedFiles.length, "changed file")}, ${plural(prepared.commits.length, "commit")}.${input.runName ? ` Run ${input.runName}.` : ""}`,
     ...(input.debug ? ["", DEBUG_NOTICE] : []),
-    ...(groups.length > 0 ? ["", READING_GUIDE] : []),
+    ...(groups.length > 0 ? ["", readingGuide(stats)] : []),
     "",
     "## Assessment",
     "",
@@ -61,7 +68,7 @@ export function renderReport(input: ReportInput): string {
     ...(plan && plan.slices.length > 1 ? [`**Slices:** ${plan.slices.map((slice) => slice.name).join(", ")}.`, ""] : []),
     groups.length === 0 ? "No findings." : `${plural(groups.length, "finding")}.`,
     "",
-    ...(stats.checked > 0 ? [verificationSummary(stats), ""] : []),
+    ...(stats.checked + stats.unverified > 0 ? [verificationSummary(stats), ""] : []),
   ];
 
   const synthesisItems = input.synthesis?.items ?? [];
@@ -106,10 +113,10 @@ export function renderReportYaml(input: ReportInput): string {
     changed_files: prepared.changedFiles.length,
     commits: prepared.commits.length,
     ...(input.debug ? { debug: DEBUG_NOTICE.replaceAll("**", "") } : {}),
-    ...(groups.length > 0 ? { how_to_read: READING_GUIDE.replaceAll("**", "") } : {}),
+    ...(groups.length > 0 ? { how_to_read: readingGuide(stats).replaceAll("**", "") } : {}),
     ...(plan ? { intent: { source: planSource(plan), outcome: plan.outcome } } : {}),
     ...(plan && plan.slices.length > 1 ? { slices: plan.slices.map((slice) => slice.name) } : {}),
-    ...(stats.checked > 0
+    ...(stats.checked + stats.unverified > 0
       ? {
           verification: {
             checked: stats.checked,
@@ -117,6 +124,7 @@ export function renderReportYaml(input: ReportInput): string {
             hidden_low: stats.hiddenLow,
             dropped: stats.dropped,
             ...(stats.dropped > 0 ? { dropped_by_reason: dropReasonCounts(stats) } : {}),
+            ...(stats.unverified > 0 ? { unverified: stats.unverified } : {}),
           },
         }
       : {}),
@@ -175,7 +183,9 @@ function verificationSummary(stats: VerifyStats): string {
     ...(stats.hiddenLow > 0 ? [`${stats.hiddenLow} low hidden`] : []),
     ...(stats.dropped > 0 ? [`${stats.dropped} dropped${reasons.length > 0 ? ` (${reasons.join(", ")})` : ""}`] : []),
   ];
-  return `Verified ${plural(stats.checked, "candidate")}: ${parts.join(", ")}.`;
+  const unverified = stats.unverified > 0 ? `${plural(stats.unverified, "candidate")} kept unverified.` : "";
+  if (stats.checked === 0) return unverified;
+  return [`Verified ${plural(stats.checked, "candidate")}: ${parts.join(", ")}.`, unverified].filter(Boolean).join(" ");
 }
 
 function groupData(group: VerifiedGroup, number: number, findingsById: Map<string, Finding>) {
@@ -194,7 +204,7 @@ function groupData(group: VerifiedGroup, number: number, findingsById: Map<strin
     consequence: group.consequence,
     alternatives: group.remedies,
     tradeoff: group.tradeoff,
-    verified: group.verificationNote,
+    [group.verdict === "unverified" ? "not_verified" : "verified"]: group.verificationNote,
     ...(facts.assumptions.length > 0 ? { assumptions: facts.assumptions } : {}),
     ...(group.contradictions.length > 0 ? { contradictions: group.contradictions } : {}),
   };
@@ -270,7 +280,7 @@ function renderGroup(group: VerifiedGroup, number: number, findingsById: Map<str
   lines.push(group.remedies.length > 1 ? "**Alternatives:**" : "**Alternative:**", "");
   lines.push(...group.remedies.map((remedy) => `- ${remedy}`), "");
   lines.push(`**Tradeoff:** ${group.tradeoff}`, "");
-  lines.push(`**Verified:** ${group.verificationNote}`, "");
+  lines.push(`**${group.verdict === "unverified" ? "Not verified" : "Verified"}:** ${group.verificationNote}`, "");
   if (assumptions.length > 0) {
     lines.push("**Assumptions:**", "", ...assumptions.map((item) => `- ${item}`), "");
   }

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { PreparedReview } from "../src/pipeline/prepare.ts";
 import { verifyStats } from "../src/pipeline/verify.ts";
-import { READING_GUIDE, renderReport, renderReportYaml, reportFormat, type ReportInput } from "../src/report.ts";
+import { readingGuide, renderReport, renderReportYaml, reportFormat, type ReportInput } from "../src/report.ts";
 import type { Finding, ReviewPlan, VerifiedGroup } from "../src/schema.ts";
 
 const prepared = {
@@ -140,11 +140,20 @@ function fullInput(): ReportInput {
 
 describe("report", () => {
   test("explains how to read the review when it has findings", () => {
-    expect(report([group])).toContain(READING_GUIDE);
+    expect(report([group])).toContain(readingGuide({ unverified: 0 }));
   });
 
   test("does not mention judgement in the guide", () => {
-    expect(READING_GUIDE).not.toContain("judgement");
+    expect(readingGuide({ unverified: 0 })).not.toContain("judgement");
+  });
+
+  test("does not claim every finding was checked when a verifier failed", () => {
+    expect(readingGuide({ unverified: 0 })).toContain("A verifier checked each finding against the code.");
+    const unverified = { ...group, verdict: "unverified" as const, verificationNote: "Kept unverified because its verification session failed." };
+    const markdown = report([unverified, hiddenLow]);
+    expect(markdown).toContain("except the ones kept unverified");
+    expect(markdown).toContain("**Not verified:** Kept unverified");
+    expect(markdown).toContain("Verified 1 candidate: 0 shown, 1 low hidden. 1 candidate kept unverified.");
   });
 
   test("names the run in the header, so a saved report says which run to label", () => {
@@ -243,7 +252,7 @@ describe("yaml report", () => {
       merge_base: "ccccccc",
       changed_files: 1,
       commits: 0,
-      how_to_read: READING_GUIDE.replaceAll("**", ""),
+      how_to_read: readingGuide({ unverified: 0 }).replaceAll("**", ""),
       intent: { source: "from PR #42", outcome: "Cache account settings." },
       slices: ["Settings cache", "Loader rename"],
       verification: { checked: 3, shown: 1, hidden_low: 1, dropped: 1, dropped_by_reason: { disproven: 1 } },

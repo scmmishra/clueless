@@ -23,6 +23,7 @@ const VERIFY_LIMITS: SessionLimits = { maxTurns: 30, maxBudgetUsd: 3, timeoutMs:
 
 export type VerifyBatch = { id: string; candidates: CandidateGroup[] };
 
+// checked, kept, shown, hiddenLow and dropped count only groups a verifier judged. unverified counts the rest.
 export type VerifyStats = {
   checked: number;
   kept: number;
@@ -31,6 +32,7 @@ export type VerifyStats = {
   hiddenLow: number;
   dropped: number;
   byReason: Partial<Record<DropReason, number>>;
+  unverified: number;
 };
 
 export type VerifyResult = { groups: VerifiedGroup[]; stats: VerifyStats; errors: string[] };
@@ -109,7 +111,7 @@ export function applyVerdicts(
       return {
         ...candidate,
         priority: "medium",
-        verdict: "keep",
+        verdict: "unverified",
         verificationNote: options.failedCandidateIds?.has(candidate.id)
           ? "Kept unverified because its verification session failed."
           : "Kept unverified because the verifier returned no verdict for it.",
@@ -148,13 +150,16 @@ export function verifyStats(groups: readonly VerifiedGroup[]): VerifyStats {
   for (const group of groups) {
     if (group.verdict === "drop" && group.dropReason) byReason[group.dropReason] = (byReason[group.dropReason] ?? 0) + 1;
   }
+  const kept = groups.filter((group) => group.verdict === "keep");
+  const dropped = groups.filter((group) => group.verdict === "drop").length;
   return {
-    checked: groups.length,
-    kept: groups.filter((group) => group.verdict === "keep").length,
-    shown: groups.filter((group) => group.shown).length,
-    hiddenLow: groups.filter((group) => group.verdict === "keep" && !group.shown).length,
-    dropped: groups.filter((group) => group.verdict === "drop").length,
+    checked: kept.length + dropped,
+    kept: kept.length,
+    shown: kept.filter((group) => group.shown).length,
+    hiddenLow: kept.filter((group) => !group.shown).length,
+    dropped,
     byReason,
+    unverified: groups.filter((group) => group.verdict === "unverified").length,
   };
 }
 

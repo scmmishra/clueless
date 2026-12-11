@@ -28,6 +28,8 @@ Do not invent constraints. Leave the list empty when the inputs state none.
 
 Group the changed production files into slices. A slice is a set of files a reviewer should read together, such as a model with the service, controller, and serializer that use it.
 
+Configuration counts as production. Build, deploy, CI, package, and runtime config files change how the code runs. Put each in the slice of the code it configures.
+
 - Use one slice when the branch changes about 15 production files or fewer.
 - On larger branches, aim for 8 to 20 production files per slice.
 - Group by concept, not by folder.
@@ -37,7 +39,7 @@ Group the changed production files into slices. A slice is a set of files a revi
 
 ## Other files
 
-- List changed tests, docs, fixtures, and config-only files in `nonProductionFiles`.
+- List changed tests, docs, and fixtures in `nonProductionFiles`.
 - In `crossSliceNotes`, list the shared state, interfaces, and records that connect slices. Leave it empty when there is one slice.
 
 ## Coverage

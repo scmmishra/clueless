@@ -177,7 +177,7 @@ describe("applyVerdicts", () => {
   test("keeps a candidate unverified when the verifier left it out or its session failed", () => {
     const groups = applyVerdicts([candidate("c1"), candidate("c2")], [], { failedCandidateIds: new Set(["c2"]) });
     for (const group of groups) {
-      expect(group).toMatchObject({ verdict: "keep", priority: "medium", shown: true });
+      expect(group).toMatchObject({ verdict: "unverified", priority: "medium", shown: true });
       expect(group.verificationNote).toContain("unverified");
     }
     expect(groups.find((group) => group.id === "c1")?.verificationNote).toContain("no verdict");
@@ -231,8 +231,22 @@ describe("verifyStats", () => {
       hiddenLow: 1,
       dropped: 3,
       byReason: { speculative: 2, disproven: 1 },
+      unverified: 0,
     });
-    expect(verifyStats([] as VerifiedGroup[])).toEqual({ checked: 0, kept: 0, shown: 0, hiddenLow: 0, dropped: 0, byReason: {} });
+    expect(verifyStats([] as VerifiedGroup[])).toEqual({
+      checked: 0,
+      kept: 0,
+      shown: 0,
+      hiddenLow: 0,
+      dropped: 0,
+      byReason: {},
+      unverified: 0,
+    });
+  });
+
+  test("counts unverified groups apart from the checked ones", () => {
+    const groups = applyVerdicts([candidate("a"), candidate("b")], [keep("a", "high")], { failedCandidateIds: new Set(["b"]) });
+    expect(verifyStats(groups)).toMatchObject({ checked: 1, kept: 1, shown: 1, unverified: 1 });
   });
 });
 
@@ -316,9 +330,9 @@ describe("verifyCandidates", () => {
     });
     expect(result.errors).toEqual(["verify-2: session timed out"]);
     const c2 = result.groups.find((group) => group.id === "c2");
-    expect(c2).toMatchObject({ verdict: "keep", priority: "medium", shown: true });
+    expect(c2).toMatchObject({ verdict: "unverified", priority: "medium", shown: true });
     expect(c2?.verificationNote).toContain("failed");
-    expect(result.stats).toEqual({ checked: 3, kept: 1, shown: 1, hiddenLow: 0, dropped: 2, byReason: { disproven: 2 } });
+    expect(result.stats).toEqual({ checked: 2, kept: 0, shown: 0, hiddenLow: 0, dropped: 2, byReason: { disproven: 2 }, unverified: 1 });
   });
 
   test("passes includeLow through", async () => {

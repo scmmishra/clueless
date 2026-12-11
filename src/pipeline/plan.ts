@@ -91,11 +91,15 @@ export function reconcilePlan(raw: ReviewPlanModel, changedFiles: ChangedFile[])
   const keep = (paths: string[], skip = new Set<string>()) => [...new Set(paths)].filter((path) => known.has(path) && !skip.has(path));
 
   const used = new Set<string>();
+  // Each file's lens tasks run once, in the first slice that lists it. A later slice that lists it too reads it as
+  // context.
+  const owned = new Set<string>();
   const slices: Slice[] = [];
   for (const slice of raw.slices) {
-    const files = keep(slice.files);
+    const files = keep(slice.files, owned);
     if (files.length === 0) continue;
-    const contextFiles = keep(slice.contextFiles, new Set(files));
+    for (const path of files) owned.add(path);
+    const contextFiles = keep([...slice.files, ...slice.contextFiles], new Set(files));
     slices.push({ ...slice, id: slugifySliceId(slice.id, used), files, contextFiles });
   }
   const nonProductionFiles = keep(raw.nonProductionFiles);

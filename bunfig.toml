@@ -1,2 +1,0 @@
-# Do not autoload .env when running Clueless from source, so a local ANTHROPIC_API_KEY cannot override Claude Code auth.
-env = false

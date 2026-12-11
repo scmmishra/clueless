@@ -118,6 +118,9 @@ export const DedupeOutputSchema = z.object({
 export const DropReasonSchema = z.enum(["disproven", "intentional", "rare_or_guarded", "low_impact_nit", "speculative"]);
 
 // The optional text fields replace the candidate's own when the verifier narrows it to what it confirmed.
+// The prompt asks for dropReason on a drop and priority on a keep, but the schema does not require them. The JSON Schema
+// the model sees cannot express that rule, so a check here would only fail the whole batch after the session ends.
+// applyVerdicts defaults a missing priority instead.
 export const VerifierItemSchema = z
   .object({
     candidateId: z.string().min(1),
@@ -132,14 +135,6 @@ export const VerifierItemSchema = z
     consequence: z.string().min(1).optional(),
     tradeoff: z.string().min(1).optional(),
     remedies: z.array(z.string().min(1)).optional(),
-  })
-  .refine((item) => item.verdict !== "drop" || item.dropReason !== undefined, {
-    message: "a dropped candidate needs a dropReason",
-    path: ["dropReason"],
-  })
-  .refine((item) => item.verdict !== "keep" || item.priority !== undefined, {
-    message: "a kept candidate needs a priority",
-    path: ["priority"],
   });
 
 export const VerifierOutputSchema = z.object({
@@ -169,7 +164,14 @@ export type DropReason = z.infer<typeof DropReasonSchema>;
 export type VerifierItem = z.infer<typeof VerifierItemSchema>;
 export type VerifierOutput = z.infer<typeof VerifierOutputSchema>;
 // shown is false when the verifier dropped the group or the report filters its priority out.
-export type VerifiedGroup = CompiledGroup & { verdict: "keep" | "drop"; dropReason?: DropReason; verificationNote: string; shown: boolean };
+// unverified: no verifier judged the group, because its session failed or returned no verdict for it. It is shown, since
+// nothing disproved it.
+export type VerifiedGroup = CompiledGroup & {
+  verdict: "keep" | "drop" | "unverified";
+  dropReason?: DropReason;
+  verificationNote: string;
+  shown: boolean;
+};
 
 // Sort keys. A lower number sorts first.
 export const PRIORITY_ORDER: Record<Priority, number> = { high: 0, medium: 1, low: 2 };

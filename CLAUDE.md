@@ -5,7 +5,7 @@ Clueless is a Bun and TypeScript code review CLI for a committed git branch. It 
 ## Commands
 
 - `bun test` runs the tests. `bun run typecheck` runs the type check. Run both before every commit.
-- `bun src/cli.ts review <branch> <base>` runs a review from source, from inside the repo under review.
+- `bun --no-env-file <clueless>/src/cli.ts review <branch> <base>` runs a review from source, from inside the repo under review. Bun reads `.env` from the working directory, and an `ANTHROPIC_API_KEY` there would override Claude Code's login. `--no-env-file` stops that.
 - `--debug` runs every session on Haiku at the lowest effort. Use it to test the pipeline, not to judge review quality.
 - `--only <lens>` runs some of the lenses. `--keep-sessions` keeps transcripts in `~/.claude/projects`.
 - `bun run build` compiles the binary into `dist/`.

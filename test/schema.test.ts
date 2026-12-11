@@ -89,12 +89,13 @@ describe("v2 schemas", () => {
     expect(DropReasonSchema.options).toEqual(["disproven", "intentional", "rare_or_guarded", "low_impact_nit", "speculative"]);
   });
 
-  test("VerifierItemSchema needs a drop reason to drop and a priority to keep", () => {
+  // A missing reason or priority must not fail the batch, because that would throw away its other verdicts.
+  test("VerifierItemSchema accepts a drop without a reason and a keep without a priority", () => {
     const base = { candidateId: "g1", verificationNote: "Read src/billing.ts:12." };
     expect(VerifierItemSchema.safeParse({ ...base, verdict: "drop", dropReason: "disproven" }).success).toBe(true);
-    expect(VerifierItemSchema.safeParse({ ...base, verdict: "drop" }).success).toBe(false);
+    expect(VerifierItemSchema.safeParse({ ...base, verdict: "drop" }).success).toBe(true);
     expect(VerifierItemSchema.safeParse({ ...base, verdict: "keep", priority: "high" }).success).toBe(true);
-    expect(VerifierItemSchema.safeParse({ ...base, verdict: "keep" }).success).toBe(false);
+    expect(VerifierItemSchema.safeParse({ ...base, verdict: "keep" }).success).toBe(true);
     expect(VerifierItemSchema.safeParse({ ...base, verdict: "keep", priority: "medium", evidence: [] }).success).toBe(false);
     expect(VerifierItemSchema.safeParse({ ...base, verdict: "drop", dropReason: "boring" }).success).toBe(false);
     expect(VerifierOutputSchema.safeParse({ verdicts: [{ ...base, verdict: "keep", priority: "low" }] }).success).toBe(true);

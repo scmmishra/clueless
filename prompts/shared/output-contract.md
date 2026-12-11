@@ -1,6 +1,6 @@
 # Output contract
 
-This contract applies to every Clueless reviewer. It comes last in the prompt. If the guidance above conflicts with it, follow this contract.
+This contract applies to every Clueless review lens. If the guidance above conflicts with it, follow this contract.
 
 ## What to report
 

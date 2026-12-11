@@ -90,6 +90,17 @@ describe("reconcilePlan", () => {
     expect(plan.slices).toEqual([slice("a", ["a.ts"], ["a.test.ts"])]);
   });
 
+  test("gives a file listed by two slices to the first, and the second reads it as context", () => {
+    const plan = reconcilePlan(
+      modelPlan({ slices: [slice("a", ["shared.ts", "a.ts"]), slice("b", ["shared.ts", "b.ts"]), slice("c", ["a.ts"])] }),
+      changed("shared.ts", "a.ts", "b.ts"),
+    );
+    expect(plan.slices.map((s) => [s.id, s.files, s.contextFiles])).toEqual([
+      ["a", ["shared.ts", "a.ts"], []],
+      ["b", ["b.ts"], ["shared.ts"]],
+    ]);
+  });
+
   test("strips unknown non-production files", () => {
     const plan = reconcilePlan(modelPlan({ slices: [slice("a", ["a.ts"])], nonProductionFiles: ["README.md", "ghost.md"] }), changed("a.ts", "README.md"));
     expect(plan.nonProductionFiles).toEqual(["README.md"]);

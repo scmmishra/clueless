@@ -554,7 +554,12 @@ async function verifyWithBoard(
     onBatchEnd: (batch, { kept, verdicts, error }) =>
       error ? view.fail(batch.id, error) : view.succeed(batch.id, { count: kept, detail: verdictDetail(verdicts) }),
   });
-  view.endBoard({ count: verify.stats.kept, unit: "kept", detail: `${verify.stats.dropped} dropped` });
+  const { kept, dropped, unverified } = verify.stats;
+  view.endBoard({
+    count: kept,
+    unit: "kept",
+    detail: [`${dropped} dropped`, ...(unverified > 0 ? [`${unverified} unverified`] : [])].join(" · "),
+  });
   return verify;
 }
 
@@ -567,17 +572,19 @@ function verdictDetail(verdicts: readonly VerifierItem[]): string {
   return [kept.join(", "), dropped.length > 0 ? `dropped: ${dropped.join(", ")}` : ""].filter(Boolean).join(" · ");
 }
 
-// Skipped when there are too few shown groups to connect. A failed session leaves the report without a structure
-// section.
+// Skipped when there are too few shown groups to connect. Also skipped when dedupe failed: its fallback gives every
+// finding its own group, so lenses that raised the same issue would look like a shared cause. A failed session leaves
+// the report without a structure section.
 async function synthesizeWithProgress(
   prepared: PreparedReview,
   plan: ReviewPlan,
+  dedupe: DedupeResult,
   groups: readonly VerifiedGroup[],
   findings: readonly Finding[],
   profile: SessionProfile,
   view: ProgressView,
 ): Promise<SynthesisResult | undefined> {
-  if (groups.length < MIN_SYNTHESIS_GROUPS) return undefined;
+  if (dedupe.error || groups.length < MIN_SYNTHESIS_GROUPS) return undefined;
   view.start(SYNTHESIS_SESSION, "Synthesis");
   const synthesis = await synthesize({ prepared, plan, groups, findings, profile });
   if (synthesis.error) view.fail(SYNTHESIS_SESSION, synthesis.error);
@@ -760,7 +767,7 @@ async function reviewAndReport(
     const shownGroups = verify.groups.filter((group) => group.shown);
     const synthesis = options.skipSynthesis
       ? undefined
-      : await synthesizeWithProgress(prepared, plan, shownGroups, findings, profile, view);
+      : await synthesizeWithProgress(prepared, plan, dedupe, shownGroups, findings, profile, view);
 
     const failed = lensResults.filter((result) => result.status === "failed").length;
     const reportInput: ReportInput = {
