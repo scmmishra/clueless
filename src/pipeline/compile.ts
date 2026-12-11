@@ -5,7 +5,9 @@ import {
   type CompiledFindings,
   type Finding,
   type IntentBrief,
-  type Level,
+  highestLevel,
+  LEVEL_ORDER,
+  PRIORITY_ORDER,
 } from "../schema.ts";
 import type { z } from "zod";
 import { describeIntent } from "./context.ts";
@@ -13,8 +15,6 @@ import type { ReviewerResult } from "./reviewers.ts";
 
 export const COMPILE_SESSION = "compile";
 const COMPILE_LIMITS: SessionLimits = { maxTurns: 5, maxBudgetUsd: 3, timeoutMs: 10 * 60_000 };
-const PRIORITY_ORDER = { high: 0, medium: 1, low: 2 } as const;
-const LEVEL_ORDER: Record<Level, number> = { problem: 0, approach: 1, code: 2 };
 
 const SYSTEM_PROMPT = `You compile findings from several independent code reviewers.
 Group findings that challenge the same decision. Keep every source finding id in exactly one group.
@@ -71,11 +71,6 @@ function ungrouped(findings: readonly Finding[]): CompiledFindings {
       contradictions: [],
     })),
   };
-}
-
-// A group takes the highest level among its sources.
-function highestLevel(sources: readonly Finding[]): Level {
-  return sources.reduce<Level>((best, finding) => (LEVEL_ORDER[finding.level] < LEVEL_ORDER[best] ? finding.level : best), "code");
 }
 
 // Drops unknown ids, puts any finding the model left out into its own group, and sorts by priority then level.

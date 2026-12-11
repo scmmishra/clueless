@@ -195,3 +195,12 @@ export type VerifierItem = z.infer<typeof VerifierItemSchema>;
 export type VerifierOutput = z.infer<typeof VerifierOutputSchema>;
 // shown is false when the verifier dropped the group or the report filters its priority out.
 export type VerifiedGroup = CompiledGroup & { verdict: "keep" | "drop"; dropReason?: DropReason; verificationNote: string; shown: boolean };
+
+// Sort keys. A lower number sorts first.
+export const PRIORITY_ORDER: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
+export const LEVEL_ORDER: Record<Level, number> = { problem: 0, approach: 1, code: 2 };
+
+// A group takes the highest level among its sources.
+export function highestLevel(sources: readonly Finding[]): Level {
+  return sources.reduce<Level>((best, finding) => (LEVEL_ORDER[finding.level] < LEVEL_ORDER[best] ? finding.level : best), "code");
+}
