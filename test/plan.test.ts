@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { git } from "../src/git.ts";
 import { describePlan } from "../src/pipeline/context.ts";
-import type { AuthorDescription } from "../src/pipeline/intent.ts";
 import {
   loadRepoGuidance,
   planFromAuthor,
@@ -14,6 +13,7 @@ import {
   slugifySliceId,
   SLICE_DIFFS_DIR,
   writeSliceDiffs,
+  type AuthorDescription,
 } from "../src/pipeline/plan.ts";
 import type { ChangedFile, PreparedReview } from "../src/pipeline/prepare.ts";
 import type { PullRequest } from "../src/pipeline/pull-request.ts";

@@ -1,28 +1,11 @@
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { loadSynthesisPrompt, loadWritingRules } from "../prompts.ts";
-import {
-  SynthesisOutputSchema,
-  type CompiledGroup,
-  type Finding,
-  type IntentBrief,
-  type ReviewPlan,
-  type SynthesisItem,
-} from "../schema.ts";
-import { describeIntent, describePlan } from "./context.ts";
+import { SynthesisOutputSchema, type CompiledGroup, type Finding, type ReviewPlan, type SynthesisItem } from "../schema.ts";
+import { describePlan } from "./context.ts";
 import type { PreparedReview } from "./prepare.ts";
 
-type Reach = NonNullable<IntentBrief["reach"]>["level"];
-
 export const SYNTHESIS_SESSION = "synthesis";
-// Following the code outward from the hotspots needs more turns on a larger change.
-const SYNTHESIS_TURNS: Record<Reach, number> = { fix: 12, extension: 20, system: 30 };
-// A plan has no reach, so it gets one budget between extension and system.
-const PLAN_SYNTHESIS_TURNS = 25;
-
-function synthesisLimits(input: SynthesisInput): SessionLimits {
-  const maxTurns = input.plan ? PLAN_SYNTHESIS_TURNS : SYNTHESIS_TURNS[input.intent?.reach?.level ?? "extension"];
-  return { maxTurns, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
-}
+const SYNTHESIS_LIMITS: SessionLimits = { maxTurns: 25, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
 // With fewer groups there is nothing to connect.
 export const MIN_SYNTHESIS_GROUPS = 3;
 const MAX_ITEMS = 3;
@@ -35,9 +18,7 @@ export type SynthesisResult = {
 
 export type SynthesisInput = {
   prepared: PreparedReview;
-  // A v2 run passes the plan. When it is set, the intent is not used.
-  plan?: ReviewPlan;
-  intent?: IntentBrief;
+  plan: ReviewPlan;
   // In report order. Group n in the prompt is groups[n - 1].
   groups: readonly CompiledGroup[];
   findings: readonly Finding[];
@@ -105,7 +86,7 @@ export async function synthesize(input: SynthesisInput): Promise<SynthesisResult
       name: SYNTHESIS_SESSION,
       systemPrompt: `${loadSynthesisPrompt().trimEnd()}\n\n${loadWritingRules()}`,
       prompt: [
-        input.plan ? describePlan(input.plan) : describeIntent(input.intent),
+        describePlan(input.plan),
         "",
         buildLocationIndex(groups, findings),
         "",
@@ -114,7 +95,7 @@ export async function synthesize(input: SynthesisInput): Promise<SynthesisResult
       ].join("\n"),
       schema: SynthesisOutputSchema,
       effort: "medium",
-      limits: synthesisLimits(input),
+      limits: SYNTHESIS_LIMITS,
       profile: input.profile,
       readableDir: input.prepared.snapshot.dir,
     });

@@ -1,12 +1,11 @@
 import { join } from "node:path";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
-import { loadOutputContract, loadReviewerPrompt, loadV2BasePrompt, loadWritingRules, type ReviewerLens } from "../prompts.ts";
+import { loadBasePrompt, loadOutputContract, loadReviewerPrompt, loadWritingRules, type ReviewerLens } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type ReviewPlan, type Slice } from "../schema.ts";
 import { describeChange, describePlan } from "./context.ts";
 import { checkLocation } from "./locations.ts";
 import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
-import { mapWithConcurrency } from "./reviewers.ts";
 import { describeSources, GIT_TOOLS, gitHistoryServer } from "./sources.ts";
 
 // Stage 2 of v2. Slice lenses run once per slice. Branch lenses run once, across every slice.
@@ -70,7 +69,7 @@ export function buildReviewTasks(
 // Everything that differs between tasks goes in the first message instead.
 export function sharedV2ReviewPrompt(prepared: PreparedReview, plan: ReviewPlan | undefined, diff: string): string {
   const parts = [
-    loadV2BasePrompt(),
+    loadBasePrompt(),
     loadOutputContract(),
     loadWritingRules(),
     describeChange(prepared, diff),
@@ -159,6 +158,27 @@ function lensTaskRunner(prepared: PreparedReview) {
     );
     return { ...taskRef(task), status: "completed", findings };
   };
+}
+
+// Runs task on every item, with at most limit calls in flight. Results keep the order of items.
+export async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  task: (item: T) => Promise<R>,
+): Promise<R[]> {
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new RangeError(`concurrency must be a positive integer, got ${limit}`);
+  }
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await task(items[index] as T);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
 }
 
 // Runs the tasks from one queue. Requests sent before the shared prompt is cached all miss the cache, so the first

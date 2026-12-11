@@ -10,8 +10,8 @@ import {
   type VerifiedGroup,
   type VerifierItem,
 } from "../schema.ts";
+import { mapWithConcurrency } from "./lenses.ts";
 import type { PreparedReview } from "./prepare.ts";
-import { mapWithConcurrency } from "./reviewers.ts";
 import { GIT_TOOLS, gitHistoryServer } from "./sources.ts";
 
 export const VERIFY_SESSION_PREFIX = "verify";

@@ -1,4 +1,4 @@
-import type { IntentBrief, ReviewPlan } from "../schema.ts";
+import type { ReviewPlan } from "../schema.ts";
 import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
 
 // Describes the change for any session that reads the snapshot.
@@ -31,22 +31,6 @@ export function describeChange(prepared: PreparedReview, diff?: string): string 
     "Commits on the branch:",
     ...(commits.length > 0 ? commits : ["- None"]),
     ...(inline ? ["", "<diff>", diff.trimEnd(), "</diff>"] : []),
-  ].join("\n");
-}
-
-export function describeIntent(intent: IntentBrief | undefined): string {
-  if (!intent) return "No intent brief is available. Infer the intent from the diff and commits.";
-  const list = (title: string, items: readonly string[]) => (items.length > 0 ? ["", title, ...items.map((item) => `- ${item}`)] : []);
-  return [
-    intent.userSupplied
-      ? "Intent brief, based on the author's description of the change:"
-      : "Intent brief, inferred from the branch. Treat it as a hypothesis:",
-    `Outcome: ${intent.outcome}`,
-    ...(intent.reach ? [`Reach: ${intent.reach.level}. ${intent.reach.reason}`] : []),
-    ...list("Requirements:", intent.requirements.map((requirement) => `[${requirement.source}] ${requirement.text}`)),
-    ...list("The author's design. These are choices to review, not requirements:", intent.authorDesign),
-    ...list("Other goals in this branch:", intent.otherGoals),
-    ...list("Assumptions:", intent.assumptions),
   ].join("\n");
 }
 

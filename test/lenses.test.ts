@@ -18,7 +18,7 @@ import {
   type ReviewTask,
 } from "../src/pipeline/lenses.ts";
 import { DIFF_PATH, type PreparedReview } from "../src/pipeline/prepare.ts";
-import { loadReviewerPrompt, loadV2BasePrompt } from "../src/prompts.ts";
+import { loadBasePrompt, loadReviewerPrompt } from "../src/prompts.ts";
 import type { Finding, ReviewerFinding, ReviewPlan, Slice } from "../src/schema.ts";
 
 function slice(id: string, files: string[], contextFiles: string[] = []): Slice {
@@ -152,7 +152,7 @@ describe("sharedV2ReviewPrompt", () => {
 
   test("holds the base prompt, the inline diff and the plan constraints", () => {
     const shared = sharedV2ReviewPrompt(prepared, reviewPlan, "+const added = 1;\n");
-    expect(shared.startsWith(loadV2BasePrompt().trimEnd())).toBe(true);
+    expect(shared.startsWith(loadBasePrompt().trimEnd())).toBe(true);
     expect(shared).toContain("<diff>\n+const added = 1;\n</diff>");
     expect(shared).toContain("- Do not add foreign keys.");
     expect(shared).toContain("## Other sources");

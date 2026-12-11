@@ -32,7 +32,6 @@ import { checkForUpdates, recordPublished } from "./update-check.ts";
 import { History, VERDICTS, type RunLog, type Verdict } from "./history.ts";
 import { DEDUPE_SESSION, dedupeFindings, type DedupeResult } from "./pipeline/dedupe.ts";
 import { MIN_SYNTHESIS_GROUPS, synthesize, SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
-import { descriptionFromPullRequest, type AuthorDescription } from "./pipeline/intent.ts";
 import {
   buildReviewTasks,
   collectLensFindings,
@@ -45,12 +44,14 @@ import {
   type LensResult,
 } from "./pipeline/lenses.ts";
 import {
+  descriptionFromPullRequest,
   loadRepoGuidance,
   PLAN_SESSION,
   planFromAuthor,
   planPrompts,
   planReview,
   writeSliceDiffs,
+  type AuthorDescription,
 } from "./pipeline/plan.ts";
 import { batchCandidates, verifyCandidates, type VerifyResult } from "./pipeline/verify.ts";
 import { checkPrerequisites } from "./pipeline/preflight.ts";

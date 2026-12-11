@@ -3,7 +3,7 @@ import * as agent from "../src/agent.ts";
 import type { PreparedReview } from "../src/pipeline/prepare.ts";
 import { buildLocationIndex, SYNTHESIS_SESSION, synthesize, validItems } from "../src/pipeline/synthesis.ts";
 import { loadSynthesisPrompt } from "../src/prompts.ts";
-import type { CompiledGroup, Finding, IntentBrief, ReviewPlan, SynthesisItem } from "../src/schema.ts";
+import type { CompiledGroup, Finding, ReviewPlan, SynthesisItem } from "../src/schema.ts";
 
 function finding(id: string, file: string): Finding {
   return {
@@ -100,7 +100,7 @@ describe("synthesize", () => {
     return calls;
   }
 
-  test("describes the plan when it has one, without an intent brief", async () => {
+  test("describes the plan, its constraints and a fixed turn budget", async () => {
     const calls = captureSessions();
     const plan = {
       outcome: "Jobs retry after a timeout.",
@@ -123,23 +123,5 @@ describe("synthesize", () => {
     expect(call.prompt).not.toContain("intent brief");
     expect(call.limits).toEqual({ maxTurns: 25, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 });
     expect(result).toEqual({ items: [item("cause", [1, 2])] });
-  });
-
-  test("describes the intent brief and scales turns by its reach when there is no plan", async () => {
-    const calls = captureSessions();
-    const intent: IntentBrief = {
-      outcome: "Jobs retry after a timeout.",
-      requirements: [],
-      authorDesign: [],
-      otherGoals: [],
-      assumptions: [],
-      reach: { level: "system", reason: "Touches the scheduler." },
-      userSupplied: false,
-    };
-
-    await synthesize({ prepared, intent, groups, findings });
-
-    expect(calls[0]!.prompt).toContain("Intent brief, inferred from the branch.");
-    expect(calls[0]!.limits).toEqual({ maxTurns: 30, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 });
   });
 });

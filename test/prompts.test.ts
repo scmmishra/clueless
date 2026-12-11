@@ -1,61 +1,43 @@
 import { describe, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { REVIEWERS, type Reviewer } from "../src/pipeline/reviewers.ts";
+import { LENSES } from "../src/pipeline/lenses.ts";
 import {
   BASE_PROMPT_FILE,
+  loadBasePrompt,
   loadDedupePrompt,
-  loadExpertFile,
-  loadExpertPrompt,
   loadOutputContract,
   loadPlanPrompt,
   loadReviewerPrompt,
-  loadV2BasePrompt,
+  loadSynthesisPrompt,
   loadVerifyPrompt,
+  loadWritingRules,
 } from "../src/prompts.ts";
 
 // The tests read the prompt files from disk to check the copies inlined into src/prompts.ts.
 const PROMPTS_DIR = join(import.meta.dir, "..", "prompts");
 
-describe("expert prompts", () => {
-  test("every expert folder belongs to a reviewer", async () => {
-    const entries = await readdir(join(PROMPTS_DIR, "experts"), { withFileTypes: true });
-    const folders = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
-    expect(folders.sort()).toEqual(REVIEWERS.map((reviewer) => reviewer.id).sort());
-  });
+const PROMPTS: readonly (readonly [string, () => string])[] = [
+  [BASE_PROMPT_FILE, () => loadBasePrompt()],
+  ...LENSES.map((lens) => [`reviewers/${lens.id}.md`, () => loadReviewerPrompt(lens.id)] as const),
+  ["stages/plan.md", () => loadPlanPrompt()],
+  ["stages/dedupe.md", () => loadDedupePrompt()],
+  ["stages/verify.md", () => loadVerifyPrompt()],
+  ["shared/output-contract.md", () => loadOutputContract()],
+  ["shared/synthesis.md", () => loadSynthesisPrompt()],
+  ["shared/writing.md", () => loadWritingRules()],
+];
 
-  for (const expert of REVIEWERS) {
-    test(`${expert.id} prompt is the base prompt, then the expert prompt, then the output contract`, async () => {
-      const prompt = await loadExpertPrompt(expert.id, { withContract: true });
-      const base = await readFile(join(PROMPTS_DIR, BASE_PROMPT_FILE), "utf8");
-      const own = await loadExpertFile(expert.id, "system.md");
-      const contract = await loadOutputContract();
-      expect(prompt.startsWith(base.trimEnd())).toBe(true);
-      expect(prompt).toContain(own.trimEnd());
-      expect(prompt.trimEnd().endsWith(contract.trimEnd())).toBe(true);
-    });
-  }
+async function filesOnDisk(): Promise<string[]> {
+  const entries = await readdir(PROMPTS_DIR, { recursive: true, withFileTypes: true });
+  return entries
+    .filter((entry) => entry.isFile() && entry.parentPath !== PROMPTS_DIR)
+    .map((entry) => join(entry.parentPath, entry.name).slice(PROMPTS_DIR.length + 1))
+    .sort();
+}
 
-  test("blind-first experts have both turn files", async () => {
-    for (const expert of REVIEWERS.filter((reviewer: Reviewer) => reviewer.blindFirst)) {
-      expect((await loadExpertFile(expert.id, "turn-1.md")).length).toBeGreaterThan(0);
-      expect((await loadExpertFile(expert.id, "turn-2.md")).length).toBeGreaterThan(0);
-    }
-  });
-});
-
-describe("v2 prompts", () => {
-  const v2 = [
-    ["reviewers/base.md", () => loadV2BasePrompt()],
-    ["reviewers/correctness.md", () => loadReviewerPrompt("correctness")],
-    ["reviewers/contracts.md", () => loadReviewerPrompt("contracts")],
-    ["reviewers/structure.md", () => loadReviewerPrompt("structure")],
-    ["stages/plan.md", () => loadPlanPrompt()],
-    ["stages/dedupe.md", () => loadDedupePrompt()],
-    ["stages/verify.md", () => loadVerifyPrompt()],
-  ] as const;
-
-  for (const [path, load] of v2) {
+describe("prompts", () => {
+  for (const [path, load] of PROMPTS) {
     test(`${path} loads and matches the file on disk`, async () => {
       const onDisk = await readFile(join(PROMPTS_DIR, path), "utf8");
       expect(onDisk.trim().length).toBeGreaterThan(0);
@@ -63,8 +45,12 @@ describe("v2 prompts", () => {
     });
   }
 
-  test("v2 prompts use no semicolons in their sentences", async () => {
-    for (const [path] of v2) {
+  test("every prompt file on disk is loaded, and the base prompt and lens prompts are the only reviewer files", async () => {
+    expect(await filesOnDisk()).toEqual(PROMPTS.map(([path]) => path).sort());
+  });
+
+  test("prompts use no semicolons in their sentences", async () => {
+    for (const [path] of PROMPTS) {
       const text = await readFile(join(PROMPTS_DIR, path), "utf8");
       expect(text.replaceAll(/`[^`]*`/g, "")).not.toContain(";");
     }

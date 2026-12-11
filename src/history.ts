@@ -7,20 +7,15 @@ import type { SessionStats } from "./agent.ts";
 import { BUILD_INFO } from "./build-info.ts";
 import { generateRunName } from "./run-name.ts";
 import { git, GitError } from "./git.ts";
-import type { CompileResult } from "./pipeline/compile.ts";
-import { collectFindings } from "./pipeline/compile.ts";
-import { INTENT_SESSION } from "./pipeline/intent.ts";
 import { PLAN_SESSION } from "./pipeline/plan.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
-import type { ReviewerResult } from "./pipeline/reviewers.ts";
 import type { SynthesisResult } from "./pipeline/synthesis.ts";
 import packageJson from "../package.json" with { type: "json" };
 import {
-  IntentBriefSchema,
   ReviewPlanModelSchema,
   type CompiledGroup,
   type Finding,
-  type IntentBrief,
+  type PullRequestRef,
   type ReviewPlan,
   type VerifiedGroup,
 } from "./schema.ts";
@@ -206,7 +201,9 @@ export type FeedbackSource = {
   only: string[];
   model?: string;
   effort?: string;
-  intent?: IntentBrief;
+  pullRequest?: PullRequestRef;
+  // Only v1 runs have a reach. Their intent brief set it.
+  reach?: string;
   report?: string;
   findings: FeedbackFinding[];
 };
@@ -224,28 +221,16 @@ export type FeedbackFinding = {
 export type RunEnd = {
   status: RunStatus;
   error?: string;
-  intent?: IntentBrief;
   plan?: ReviewPlan;
   synthesis?: SynthesisResult;
   costUsd: number;
   report?: string;
 };
 
-export type IntentKey = {
-  systemPrompt: string;
-  prompt: string;
-  model: string;
-};
-
 export type PlanKey = {
   systemPrompt: string;
   prompt: string;
   model: string;
-};
-
-export type FindingsRecord = {
-  reviewerResults: readonly ReviewerResult[];
-  compile: CompileResult;
 };
 
 // Every verified group, shown or not, so dropped groups stay available for auditing.
@@ -267,6 +252,16 @@ function shownGroup(table: string): string {
 
 function json(value: unknown): string | null {
   return value === undefined ? null : JSON.stringify(value);
+}
+
+// v1 runs stored an intent brief, with a reach. v2 runs store a plan, which has no reach.
+type StoredDescription = { pullRequest?: PullRequestRef; reach?: { level: string } };
+
+function storedDescription(run: Record<string, string | number | null>): Pick<FeedbackSource, "pullRequest" | "reach"> {
+  const stored = run.intent ?? run.plan;
+  if (!stored) return {};
+  const { pullRequest, reach } = JSON.parse(String(stored)) as StoredDescription;
+  return { ...(pullRequest ? { pullRequest } : {}), ...(reach ? { reach: reach.level } : {}) };
 }
 
 // The commit Clueless was built from, or the commit of the checkout it runs from. Null when neither is known.
@@ -360,7 +355,6 @@ export class History {
     throw new Error("Could not find an unused run name.");
   }
 
-  // The brief from the latest run whose intent session succeeded with these prompts on this model.
   // The run with this name, or the one run whose UUID starts with this prefix. Throws when none or several match.
   resolveRun(nameOrPrefix: string): ResolvedRun {
     const rows = this.db
@@ -470,7 +464,7 @@ export class History {
       cluelessVersion: run.clueless_version ? String(run.clueless_version) : `${commit}${run.clueless_dirty ? "-dirty" : ""}`,
       only: run.only_reviewers ? (JSON.parse(String(run.only_reviewers)) as string[]) : [],
       ...(reviewer ? { model: reviewer.model, ...(reviewer.effort ? { effort: reviewer.effort } : {}) } : {}),
-      ...(run.intent ? { intent: JSON.parse(String(run.intent)) as IntentBrief } : {}),
+      ...storedDescription(run),
       ...(run.report ? { report: String(run.report) } : {}),
       findings: labels.flatMap((label) => {
         const group = groups[label.number - 1];
@@ -499,27 +493,6 @@ export class History {
     this.db.transaction(() => {
       for (const number of groupNumbers) update.run({ postedAt, url, runId, number });
     })();
-  }
-
-  findIntent(key: IntentKey): IntentBrief | undefined {
-    const row = this.db
-      .query<{ id: string; name: string | null; intent: string }, Record<string, string>>(
-        `SELECT runs.id, runs.name, runs.intent FROM sessions JOIN runs ON runs.id = sessions.run_id
-         WHERE sessions.name = $name AND sessions.model = $model AND sessions.error IS NULL
-           AND sessions.system_prompt_hash = $systemPromptHash AND sessions.prompt_hash = $promptHash
-           AND runs.intent IS NOT NULL
-         ORDER BY runs.started_at DESC LIMIT 1`,
-      )
-      .get({
-        name: INTENT_SESSION,
-        model: key.model,
-        systemPromptHash: hashText(key.systemPrompt),
-        promptHash: hashText(key.prompt),
-      });
-    if (!row) return undefined;
-    const stored = JSON.parse(row.intent) as IntentBrief;
-    if (!IntentBriefSchema.safeParse(stored).success) return undefined;
-    return { ...stored, reusedFromRun: row.name ?? row.id };
   }
 
   // The plan from the latest run whose plan session succeeded with these prompts on this model.
@@ -584,39 +557,6 @@ export class RunLog {
     })();
   }
 
-  recordFindings(record: FindingsRecord): void {
-    const insertFinding = this.db.query(
-      `INSERT INTO findings (run_id, id, reviewer_id, level, data)
-       VALUES ($runId, $id, $reviewerId, $level, $data)`,
-    );
-    const insertGroup = this.db.query(
-      `INSERT INTO finding_groups (run_id, id, level, priority, summary, source_finding_ids, data)
-       VALUES ($runId, $id, $level, $priority, $summary, $sourceFindingIds, $data)`,
-    );
-    this.db.transaction(() => {
-      for (const finding of collectFindings(record.reviewerResults)) {
-        insertFinding.run({
-          runId: this.id,
-          id: finding.id,
-          reviewerId: finding.reviewerId,
-          level: finding.level,
-          data: JSON.stringify(finding),
-        });
-      }
-      for (const group of record.compile.compiled.groups) {
-        insertGroup.run({
-          runId: this.id,
-          id: group.id,
-          level: group.level,
-          priority: group.priority,
-          summary: group.summary,
-          sourceFindingIds: JSON.stringify(group.sourceFindingIds),
-          data: JSON.stringify(group),
-        });
-      }
-    })();
-  }
-
   // Groups go in report order, so the shown ones keep the numbers the report gives them.
   recordVerifiedFindings(record: VerifiedFindingsRecord): void {
     const insertFinding = this.db.query(
@@ -660,7 +600,7 @@ export class RunLog {
   finish(end: RunEnd): void {
     this.db
       .query(
-        `UPDATE runs SET finished_at = $finishedAt, status = $status, error = $error, intent = $intent, plan = $plan,
+        `UPDATE runs SET finished_at = $finishedAt, status = $status, error = $error, plan = $plan,
            cost_usd = $costUsd, report = $report, synthesis = $synthesis
          WHERE id = $id`,
       )
@@ -669,7 +609,6 @@ export class RunLog {
         finishedAt: new Date().toISOString(),
         status: end.status,
         error: end.error ?? null,
-        intent: json(end.intent),
         plan: json(end.plan),
         costUsd: end.costUsd,
         report: end.report ?? null,

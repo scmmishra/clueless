@@ -28,8 +28,6 @@ export const FindingSchema = z.object({
   consequence: z.string().min(1),
   alternative: z.string().min(1),
   tradeoff: z.string().min(1),
-  // Set by reviewers that may report findings resting on design quality alone.
-  basis: z.enum(["grounded", "judgement"]).optional(),
   // Set by Clueless when the cited range does not exist in the snapshot.
   locationNote: z.string().min(1).optional(),
 });
@@ -58,10 +56,6 @@ export const CompiledGroupSchema = z.object({
   contradictions: z.array(z.string().min(1)),
 });
 
-export const CompiledFindingsSchema = z.object({
-  groups: z.array(CompiledGroupSchema),
-});
-
 // A cause or tension that connects several compiled groups. Groups are the numbers the report shows.
 export const SynthesisItemSchema = z.object({
   kind: z.enum(["cause", "tension"]),
@@ -78,16 +72,6 @@ export const SynthesisItemSchema = z.object({
 
 export const SynthesisOutputSchema = z.object({
   items: z.array(SynthesisItemSchema),
-});
-
-export const IntentBriefSchema = z.object({
-  outcome: z.string().min(1),
-  requirements: z.array(z.object({ text: z.string().min(1), source: z.enum(["stated", "inferred"]) })),
-  authorDesign: z.array(z.string().min(1)),
-  otherGoals: z.array(z.string().min(1)),
-  // How far reviewers look beyond the diff. The intent step decides it, not the user.
-  reach: z.object({ level: z.enum(["fix", "extension", "system"]), reason: z.string().min(1) }),
-  assumptions: z.array(z.string().min(1)),
 });
 
 // v2: one cohesive group of changed production files that the per-slice reviewers read together.
@@ -165,30 +149,21 @@ export const VerifierOutputSchema = z.object({
 export type LineRange = z.infer<typeof LineRangeSchema>;
 export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
 export type Priority = z.infer<typeof PrioritySchema>;
-// The pull request an intent brief's description came from.
+// The pull request the author's description came from.
 export type PullRequestRef = { number: number; url: string; headCommit: string };
-// Set by Clueless: userSupplied when the author described the change, pullRequest when that description is the PR's,
-// reusedFromRun when the brief was copied from an earlier run's intent session.
-// reach is missing only when the intent session failed and the brief is the author's description as is.
-export type IntentBrief = Omit<z.infer<typeof IntentBriefSchema>, "reach"> & {
-  reach?: z.infer<typeof IntentBriefSchema>["reach"];
-  userSupplied: boolean;
-  pullRequest?: PullRequestRef;
-  reusedFromRun?: string;
-};
 export type Finding = z.infer<typeof FindingSchema>;
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 export type Level = z.infer<typeof LevelSchema>;
-// Clueless derives a group's level from its source findings, so Compile does not write it.
+// Clueless derives a group's level from its source findings, so no session writes it.
 export type CompiledGroup = z.infer<typeof CompiledGroupSchema> & { level: Level };
-export type CompiledFindings = { groups: CompiledGroup[] };
 export type SynthesisItem = z.infer<typeof SynthesisItemSchema>;
 export type Slice = z.infer<typeof SliceSchema>;
 export type ReviewPlanModel = z.infer<typeof ReviewPlanModelSchema>;
-// Set by Clueless, with the same meaning as on IntentBrief.
+// Set by Clueless: userSupplied when the author described the change, pullRequest when that description is the PR's,
+// reusedFromRun when the plan was copied from an earlier run's plan session.
 export type ReviewPlan = ReviewPlanModel & { userSupplied: boolean; pullRequest?: PullRequestRef; reusedFromRun?: string };
 export type DedupeOutput = z.infer<typeof DedupeOutputSchema>;
-// Clueless derives a candidate's level from its source findings, as it does for a compiled group.
+// Clueless derives a candidate's level from its source findings.
 export type CandidateGroup = z.infer<typeof CandidateGroupSchema> & { level: Level };
 export type DropReason = z.infer<typeof DropReasonSchema>;
 export type VerifierItem = z.infer<typeof VerifierItemSchema>;

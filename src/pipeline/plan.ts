@@ -3,10 +3,10 @@ import { dirname, join } from "node:path";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { git } from "../git.ts";
 import { loadPlanPrompt } from "../prompts.ts";
-import { ReviewPlanModelSchema, type ReviewPlan, type ReviewPlanModel, type Slice } from "../schema.ts";
+import { ReviewPlanModelSchema, type PullRequestRef, type ReviewPlan, type ReviewPlanModel, type Slice } from "../schema.ts";
 import { describeChange } from "./context.ts";
-import { describeAuthor, pullRequestRef, type AuthorDescription } from "./intent.ts";
 import type { ChangedFile, PreparedReview } from "./prepare.ts";
+import type { PullRequest } from "./pull-request.ts";
 
 export const PLAN_SESSION = "plan";
 // Relative to the snapshot root. Each slice's reviewers read their part of the diff from here.
@@ -24,6 +24,39 @@ const ALL_SLICE = { id: "all", name: "All changes", summary: "All changed files 
 const OTHER_SLICE = { id: "other", name: "Other changes", summary: "Changed files not assigned to another slice." };
 
 export type RepoGuidance = { path: string; content: string };
+
+// The author's own description of the change, from --intent or the branch's pull request.
+export type AuthorDescription = {
+  text: string;
+  // Set when the text is the pull request's title and body.
+  pullRequest?: PullRequest;
+};
+
+export function descriptionFromPullRequest(pullRequest: PullRequest): AuthorDescription {
+  return { text: [pullRequest.title, pullRequest.body.trim()].filter(Boolean).join("\n\n"), pullRequest };
+}
+
+export function pullRequestRef(description: AuthorDescription | undefined): PullRequestRef | undefined {
+  const pr = description?.pullRequest;
+  return pr && { number: pr.number, url: pr.url, headCommit: pr.headRefOid };
+}
+
+// Lines that put the author's description before the change.
+export function describeAuthor(prepared: PreparedReview, description: AuthorDescription): string[] {
+  const pr = description.pullRequest;
+  const source = pr ? `in pull request #${pr.number}` : "as follows";
+  const stale =
+    pr && pr.headRefOid !== prepared.refs.currentCommit
+      ? [`The pull request's head is ${pr.headRefOid}, not the reviewed commit. The description may describe an older version.`]
+      : [];
+  return [
+    `The author describes the change ${source}. Requirements from this description are stated.`,
+    ...stale,
+    "<author_description>",
+    description.text,
+    "</author_description>",
+  ];
+}
 
 export type PlanPromptOptions = {
   description?: AuthorDescription;

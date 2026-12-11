@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { BUSY_TIMEOUT_MS, History } from "../src/history.ts";
 import { RUN_NAME_PATTERN } from "../src/run-name.ts";
 import type { PreparedReview } from "../src/pipeline/prepare.ts";
-import type { Finding, ReviewPlan, VerifiedGroup } from "../src/schema.ts";
+import type { CompiledGroup, Finding, ReviewPlan, VerifiedGroup } from "../src/schema.ts";
 
 const prepared = {
   repoPath: "/repo",
@@ -36,6 +36,42 @@ const finding: Finding = {
   alternative: "Reuse the existing cache.",
   tradeoff: "The existing cache has no TTL support.",
 };
+
+function compiledGroup(id: string, summary: string, fields: Partial<CompiledGroup> = {}): CompiledGroup {
+  return {
+    id,
+    level: "code",
+    priority: "medium",
+    summary,
+    sourceFindingIds: ["97-1"],
+    decision: "A decision.",
+    evidence: ["Evidence."],
+    consequence: "A cost.",
+    tradeoff: "A tradeoff.",
+    remedies: ["A remedy."],
+    contradictions: [],
+    ...fields,
+  };
+}
+
+// Writes findings and groups as v1 runs did: every stored group was shown, and shown and verdict stay NULL.
+function recordLegacyFindings(history: History, runId: string, groups: readonly CompiledGroup[]) {
+  const { db } = history as unknown as { db: Database };
+  db.query("INSERT INTO findings (run_id, id, reviewer_id, level, data) VALUES (?, ?, ?, ?, ?)").run(
+    runId,
+    finding.id,
+    finding.reviewerId,
+    finding.level,
+    JSON.stringify(finding),
+  );
+  const insertGroup = db.query(
+    `INSERT INTO finding_groups (run_id, id, level, priority, summary, source_finding_ids, data)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  for (const group of groups) {
+    insertGroup.run(runId, group.id, group.level, group.priority, group.summary, JSON.stringify(group.sourceFindingIds), JSON.stringify(group));
+  }
+}
 
 function session(name: string, systemPrompt: string) {
   return {
@@ -75,27 +111,9 @@ describe("History", () => {
     run.recordSession(session("brooks-lint", "shared prompt"));
     run.recordSession({ ...session("alternatives", "own prompt"), usage: undefined, error: "timed out after 900s" });
     run.recordSession({ ...session("contracts", "shared prompt"), sessionId: "2f1c9a4e-session" });
-    run.recordFindings({
-      reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
-      compile: {
-        compiled: {
-          groups: [
-            {
-              id: "G1",
-              level: "code",
-              priority: "low",
-              summary: "Custom cache.",
-              sourceFindingIds: ["97-1"],
-              decision: "Adds a cache.",
-              evidence: ["src/cache.ts:10-42"],
-              consequence: "Two caches.",
-              tradeoff: "No TTL.",
-              remedies: ["Reuse the cache."],
-              contradictions: [],
-            },
-          ],
-        },
-      },
+    run.recordVerifiedFindings({
+      findings: [finding],
+      groups: [{ ...compiledGroup("G1", "Custom cache."), verdict: "keep", verificationNote: "Confirmed.", shown: true }],
     });
     run.finish({ status: "completed", costUsd: 0.02, report: "# Clueless review\n" });
     history.close();
@@ -182,66 +200,10 @@ describe("History", () => {
   });
 });
 
-describe("History.findIntent", () => {
-  const brief = {
-    outcome: "Admins can rotate SSO certificates.",
-    requirements: [],
-    authorDesign: [],
-    otherGoals: [],
-    assumptions: [],
-    reach: { level: "fix" as const, reason: "Changes one setting." },
-    userSupplied: false,
-  };
-  const key = { systemPrompt: "intent system", prompt: "intent request", model: "claude-haiku-5-5" };
-
-  async function recordIntentRun(history: History, error?: string) {
-    const run = await history.startRun({ prepared, model: key.model, debug: false });
-    run.recordSession({ ...session("intent", key.systemPrompt), prompt: key.prompt, error });
-    run.finish({ status: "completed", intent: brief, costUsd: 0.01 });
-    return run.name;
-  }
-
-  test("returns the brief of a run whose intent session used the same prompts and model", async () => {
-    const history = History.open(path);
-    const runName = await recordIntentRun(history);
-    expect(history.findIntent(key)).toEqual({ ...brief, reusedFromRun: runName });
-    history.close();
-  });
-
-  test("ignores a different prompt, a different model, and a failed intent session", async () => {
-    const history = History.open(path);
-    await recordIntentRun(history, "timed out");
-    expect(history.findIntent(key)).toBeUndefined();
-    await recordIntentRun(history);
-    expect(history.findIntent({ ...key, prompt: "another commit" })).toBeUndefined();
-    expect(history.findIntent({ ...key, model: "claude-opus-5-5" })).toBeUndefined();
-    history.close();
-  });
-});
-
 describe("labels", () => {
-  function group(id: string, summary: string) {
-    return {
-      id,
-      level: "code" as const,
-      priority: "medium" as const,
-      summary,
-      sourceFindingIds: ["97-1"],
-      decision: "A decision.",
-      evidence: ["Evidence."],
-      consequence: "A cost.",
-      tradeoff: "A tradeoff.",
-      remedies: ["A remedy."],
-      contradictions: [],
-    };
-  }
-
   async function runWithGroups(history: History) {
     const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: false });
-    run.recordFindings({
-      reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
-      compile: { compiled: { groups: [group("G1", "First."), group("G2", "Second.")] } },
-    });
+    recordLegacyFindings(history, run.id, [compiledGroup("G1", "First."), compiledGroup("G2", "Second.")]);
     return run.id;
   }
 
@@ -272,28 +234,10 @@ describe("labels", () => {
 });
 
 describe("shared feedback state", () => {
-  function group(id: string, summary: string) {
-    return {
-      id,
-      level: "code" as const,
-      priority: "high" as const,
-      summary,
-      sourceFindingIds: ["97-1"],
-      decision: "A decision.",
-      evidence: ["Evidence."],
-      consequence: "A cost.",
-      tradeoff: "A tradeoff.",
-      remedies: ["A remedy."],
-      contradictions: [],
-    };
-  }
-
   async function labelledRun(history: History) {
     const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: false, only: ["generalists"] });
-    run.recordFindings({
-      reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
-      compile: { compiled: { groups: [group("G1", "First."), group("G2", "Second.")] } },
-    });
+    const groups = [compiledGroup("G1", "First.", { priority: "high" }), compiledGroup("G2", "Second.", { priority: "high" })];
+    recordLegacyFindings(history, run.id, groups);
     history.label(run.id, 2, "real", "Checked.");
     return run.id;
   }
@@ -330,6 +274,30 @@ describe("shared feedback state", () => {
     expect(history.feedbackSource(runId).findings.map((entry) => entry.verdict)).toEqual(["overstated"]);
     history.close();
   });
+
+  test("reads the pull request and reach from a v1 run's intent brief", async () => {
+    const history = History.open(path);
+    const runId = await labelledRun(history);
+    const pullRequest = { number: 42, url: "https://github.com/acme/app/pull/42", headCommit: "a".repeat(40) };
+    const brief = { outcome: "Cache settings.", reach: { level: "fix", reason: "One setting." }, userSupplied: true, pullRequest };
+    const { db } = history as unknown as { db: Database };
+    db.query("UPDATE runs SET intent = ? WHERE id = ?").run(JSON.stringify(brief), runId);
+    const source = history.feedbackSource(runId);
+    expect(source.pullRequest).toEqual(pullRequest);
+    expect(source.reach).toBe("fix");
+    history.close();
+  });
+
+  test("reads the pull request from a v2 run's plan, which has no reach", async () => {
+    const history = History.open(path);
+    const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: false });
+    const pullRequest = { number: 7, url: "https://github.com/acme/app/pull/7", headCommit: "a".repeat(40) };
+    run.finish({ status: "completed", plan: { ...plan, userSupplied: true, pullRequest }, costUsd: 0.1 });
+    const source = history.feedbackSource(run.id);
+    expect(source.pullRequest).toEqual(pullRequest);
+    expect(source.reach).toBeUndefined();
+    history.close();
+  });
 });
 
 const plan: ReviewPlan = {
@@ -342,22 +310,6 @@ const plan: ReviewPlan = {
   crossSliceNotes: [],
   userSupplied: false,
 };
-
-function compiledGroup(id: string, summary: string) {
-  return {
-    id,
-    level: "code" as const,
-    priority: "medium" as const,
-    summary,
-    sourceFindingIds: ["97-1"],
-    decision: "A decision.",
-    evidence: ["Evidence."],
-    consequence: "A cost.",
-    tradeoff: "A tradeoff.",
-    remedies: ["A remedy."],
-    contradictions: [],
-  };
-}
 
 function verified(id: string, summary: string, fields: Partial<VerifiedGroup> = {}): VerifiedGroup {
   return { ...compiledGroup(id, summary), verdict: "keep", verificationNote: "Confirmed in the code.", shown: true, ...fields };
@@ -376,10 +328,7 @@ describe("schema version 7", () => {
   async function v6Run(history: History) {
     const run = await history.startRun({ prepared, model: "claude-haiku-5-5", debug: false });
     run.recordSession(session("97", "shared prompt"));
-    run.recordFindings({
-      reviewerResults: [{ reviewerId: "97", status: "completed", findings: [finding] }],
-      compile: { compiled: { groups: [compiledGroup("G1", "First."), compiledGroup("G2", "Second.")] } },
-    });
+    recordLegacyFindings(history, run.id, [compiledGroup("G1", "First."), compiledGroup("G2", "Second.")]);
     return run.id;
   }
 
