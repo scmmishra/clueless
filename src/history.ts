@@ -10,17 +10,26 @@ import { git, GitError } from "./git.ts";
 import type { CompileResult } from "./pipeline/compile.ts";
 import { collectFindings } from "./pipeline/compile.ts";
 import { INTENT_SESSION } from "./pipeline/intent.ts";
+import { PLAN_SESSION } from "./pipeline/plan.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import type { ReviewerResult } from "./pipeline/reviewers.ts";
 import type { SynthesisResult } from "./pipeline/synthesis.ts";
 import packageJson from "../package.json" with { type: "json" };
-import { IntentBriefSchema, type CompiledGroup, type Finding, type IntentBrief } from "./schema.ts";
+import {
+  IntentBriefSchema,
+  ReviewPlanModelSchema,
+  type CompiledGroup,
+  type Finding,
+  type IntentBrief,
+  type ReviewPlan,
+  type VerifiedGroup,
+} from "./schema.ts";
 
 // Every run is recorded here, so reviewers and prompts can be compared across runs and Clueless versions.
 export const HISTORY_PATH = join(homedir(), ".clueless", "history.sqlite");
 
 const CLUELESS_ROOT = fileURLToPath(new URL("..", import.meta.url));
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 // Upgrades an older database. Key n moves a database from version n - 1 to version n.
 const MIGRATIONS: Record<number, (db: Database) => void> = {
   2: (db) => db.run("ALTER TABLE runs ADD COLUMN synthesis TEXT"),
@@ -56,6 +65,14 @@ const MIGRATIONS: Record<number, (db: Database) => void> = {
   },
   // With --keep-sessions, the session ID finds the transcript of what a reviewer read.
   6: (db) => db.run("ALTER TABLE sessions ADD COLUMN session_id TEXT"),
+  // v2 runs store their plan, and every verified group with the verifier's verdict, including the ones the report hides.
+  7: (db) => {
+    db.run("ALTER TABLE runs ADD COLUMN plan TEXT");
+    db.run("ALTER TABLE finding_groups ADD COLUMN verdict TEXT");
+    db.run("ALTER TABLE finding_groups ADD COLUMN drop_reason TEXT");
+    db.run("ALTER TABLE finding_groups ADD COLUMN verification_note TEXT");
+    db.run("ALTER TABLE finding_groups ADD COLUMN shown INTEGER");
+  },
 };
 
 const RUN_NAME_INDEX = "CREATE UNIQUE INDEX index_runs_on_name ON runs (name)";
@@ -91,7 +108,8 @@ CREATE TABLE runs (
   synthesis TEXT,
   name TEXT,
   clueless_version TEXT,
-  only_reviewers TEXT
+  only_reviewers TEXT,
+  plan TEXT
 );
 CREATE TABLE prompts (
   hash TEXT PRIMARY KEY,
@@ -128,6 +146,11 @@ CREATE TABLE finding_groups (
   summary TEXT NOT NULL,
   source_finding_ids TEXT NOT NULL,
   data TEXT NOT NULL,
+  verdict TEXT,
+  drop_reason TEXT,
+  verification_note TEXT,
+  -- 0 when the verifier dropped the group or the report hid it. NULL on runs before v2, whose groups were all shown.
+  shown INTEGER,
   PRIMARY KEY (run_id, id)
 );
 -- A person's verdict on a finding, by its number in the report, so runs can be scored later.
@@ -202,6 +225,7 @@ export type RunEnd = {
   status: RunStatus;
   error?: string;
   intent?: IntentBrief;
+  plan?: ReviewPlan;
   synthesis?: SynthesisResult;
   costUsd: number;
   report?: string;
@@ -213,15 +237,32 @@ export type IntentKey = {
   model: string;
 };
 
+export type PlanKey = {
+  systemPrompt: string;
+  prompt: string;
+  model: string;
+};
+
 export type FindingsRecord = {
   reviewerResults: readonly ReviewerResult[];
   compile: CompileResult;
+};
+
+// Every verified group, shown or not, so dropped groups stay available for auditing.
+export type VerifiedFindingsRecord = {
+  findings: readonly Finding[];
+  groups: readonly VerifiedGroup[];
 };
 
 type CluelessVersion = { commit: string | null; dirty: boolean | null };
 
 function hashText(text: string): string {
   return new Bun.CryptoHasher("sha256").update(text).digest("hex");
+}
+
+// Runs before v2 stored only the groups the report showed, with shown left NULL.
+function shownGroup(table: string): string {
+  return `COALESCE(${table}.shown, 1) = 1`;
 }
 
 function json(value: unknown): string | null {
@@ -333,14 +374,15 @@ export class History {
     return rows[0] as ResolvedRun;
   }
 
-  // Groups are stored in report order, so the rowid order gives the number the report shows.
+  // Groups are stored in report order, so the rowid order of the shown groups gives the number the report shows.
   labelledGroups(runId: string): LabelledGroup[] {
     return this.db
       .query<{ priority: string; summary: string; verdict: Verdict | null; note: string | null }, { runId: string }>(
         `SELECT g.priority, g.summary, l.verdict, l.note FROM finding_groups g
          LEFT JOIN labels l ON l.run_id = g.run_id
-           AND l.group_number = (SELECT COUNT(*) FROM finding_groups e WHERE e.run_id = g.run_id AND e.rowid <= g.rowid)
-         WHERE g.run_id = $runId ORDER BY g.rowid`,
+           AND l.group_number = (SELECT COUNT(*) FROM finding_groups e
+             WHERE e.run_id = g.run_id AND ${shownGroup("e")} AND e.rowid <= g.rowid)
+         WHERE g.run_id = $runId AND ${shownGroup("g")} ORDER BY g.rowid`,
       )
       .all({ runId })
       .map((row, index) => ({
@@ -394,7 +436,9 @@ export class History {
     const reviewer = this.db
       .query<{ model: string; effort: string | null }, { runId: string }>(
         `SELECT model, effort FROM sessions WHERE run_id = $runId
-           AND name NOT IN ('intent', 'compile', 'synthesis') AND name NOT LIKE '%:%' LIMIT 1`,
+           AND name NOT IN ('plan', 'intent', 'compile', 'dedupe', 'synthesis') AND name NOT LIKE 'verify-%'
+           -- v1 expert sessions are named expert:design. v2 slice lenses are named slice:id:lens.
+           AND (name NOT LIKE '%:%' OR name LIKE 'slice:%') LIMIT 1`,
       )
       .get({ runId });
     const findings = new Map(
@@ -404,7 +448,9 @@ export class History {
         .map((row) => [row.id, JSON.parse(row.data) as Finding]),
     );
     const groups = this.db
-      .query<{ data: string }, { runId: string }>("SELECT data FROM finding_groups WHERE run_id = $runId ORDER BY rowid")
+      .query<{ data: string }, { runId: string }>(
+        `SELECT data FROM finding_groups WHERE run_id = $runId AND ${shownGroup("finding_groups")} ORDER BY rowid`,
+      )
       .all({ runId })
       .map((row) => JSON.parse(row.data) as CompiledGroup);
     const labels = this.db
@@ -473,6 +519,28 @@ export class History {
     if (!row) return undefined;
     const stored = JSON.parse(row.intent) as IntentBrief;
     if (!IntentBriefSchema.safeParse(stored).success) return undefined;
+    return { ...stored, reusedFromRun: row.name ?? row.id };
+  }
+
+  // The plan from the latest run whose plan session succeeded with these prompts on this model.
+  findPlan(key: PlanKey): ReviewPlan | undefined {
+    const row = this.db
+      .query<{ id: string; name: string | null; plan: string }, Record<string, string>>(
+        `SELECT runs.id, runs.name, runs.plan FROM sessions JOIN runs ON runs.id = sessions.run_id
+         WHERE sessions.name = $name AND sessions.model = $model AND sessions.error IS NULL
+           AND sessions.system_prompt_hash = $systemPromptHash AND sessions.prompt_hash = $promptHash
+           AND runs.plan IS NOT NULL
+         ORDER BY runs.started_at DESC LIMIT 1`,
+      )
+      .get({
+        name: PLAN_SESSION,
+        model: key.model,
+        systemPromptHash: hashText(key.systemPrompt),
+        promptHash: hashText(key.prompt),
+      });
+    if (!row) return undefined;
+    const stored = JSON.parse(row.plan) as ReviewPlan;
+    if (!ReviewPlanModelSchema.safeParse(stored).success) return undefined;
     return { ...stored, reusedFromRun: row.name ?? row.id };
   }
 
@@ -549,10 +617,50 @@ export class RunLog {
     })();
   }
 
+  // Groups go in report order, so the shown ones keep the numbers the report gives them.
+  recordVerifiedFindings(record: VerifiedFindingsRecord): void {
+    const insertFinding = this.db.query(
+      `INSERT INTO findings (run_id, id, reviewer_id, level, data)
+       VALUES ($runId, $id, $reviewerId, $level, $data)`,
+    );
+    const insertGroup = this.db.query(
+      `INSERT INTO finding_groups (run_id, id, level, priority, summary, source_finding_ids, data,
+         verdict, drop_reason, verification_note, shown)
+       VALUES ($runId, $id, $level, $priority, $summary, $sourceFindingIds, $data,
+         $verdict, $dropReason, $verificationNote, $shown)`,
+    );
+    this.db.transaction(() => {
+      for (const finding of record.findings) {
+        insertFinding.run({
+          runId: this.id,
+          id: finding.id,
+          reviewerId: finding.reviewerId,
+          level: finding.level,
+          data: JSON.stringify(finding),
+        });
+      }
+      for (const group of record.groups) {
+        insertGroup.run({
+          runId: this.id,
+          id: group.id,
+          level: group.level,
+          priority: group.priority,
+          summary: group.summary,
+          sourceFindingIds: JSON.stringify(group.sourceFindingIds),
+          data: JSON.stringify(group),
+          verdict: group.verdict,
+          dropReason: group.dropReason ?? null,
+          verificationNote: group.verificationNote,
+          shown: group.shown ? 1 : 0,
+        });
+      }
+    })();
+  }
+
   finish(end: RunEnd): void {
     this.db
       .query(
-        `UPDATE runs SET finished_at = $finishedAt, status = $status, error = $error, intent = $intent,
+        `UPDATE runs SET finished_at = $finishedAt, status = $status, error = $error, intent = $intent, plan = $plan,
            cost_usd = $costUsd, report = $report, synthesis = $synthesis
          WHERE id = $id`,
       )
@@ -562,6 +670,7 @@ export class RunLog {
         status: end.status,
         error: end.error ?? null,
         intent: json(end.intent),
+        plan: json(end.plan),
         costUsd: end.costUsd,
         report: end.report ?? null,
         synthesis: json(end.synthesis),
