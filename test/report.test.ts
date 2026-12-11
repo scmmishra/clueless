@@ -216,6 +216,19 @@ describe("markdown report", () => {
     );
     expect(markdown).toContain("Estimated total: ~$0.50");
   });
+
+  test("sorts verify sessions numerically regardless of completion order", () => {
+    const markdown = renderReport({
+      ...fullInput(),
+      verify: { ...fullInput().verify, errors: [] },
+      sessions: [
+        { name: "verify-10", turns: 1, tokens: 100, costUsd: 0.01 },
+        { name: "verify-2", turns: 1, tokens: 100, costUsd: 0.01 },
+        { name: "verify-1", turns: 1, tokens: 100, costUsd: 0.01 },
+      ],
+    });
+    expect(markdown).toContain(["- verify-1: done · ~$0.01", "- verify-2: done · ~$0.01", "- verify-10: done · ~$0.01"].join("\n"));
+  });
 });
 
 describe("yaml report", () => {

@@ -127,7 +127,18 @@ export async function writeSliceDiffs(prepared: PreparedReview, slices: Slice[])
       const old = previous.get(path);
       return old ? [old, path] : [path];
     });
-    const diff = await git(prepared.repoPath, ["diff", "-M", "--no-color", "--no-ext-diff", mergeBase, currentCommit, "--", ...files]);
+    // Paths can contain glob characters like [id].ts, so match them literally.
+    const diff = await git(prepared.repoPath, [
+      "--literal-pathspecs",
+      "diff",
+      "-M",
+      "--no-color",
+      "--no-ext-diff",
+      mergeBase,
+      currentCommit,
+      "--",
+      ...files,
+    ]);
     const relative = `${SLICE_DIFFS_DIR}/${slice.id}.diff`;
     const target = join(prepared.snapshot.dir, relative);
     await mkdir(dirname(target), { recursive: true });

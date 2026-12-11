@@ -181,15 +181,20 @@ describe("writeSliceDiffs", () => {
     await git(folder, ["init", "-q", "-b", "main", repo]);
     await Bun.write(join(repo, "a.ts"), "export const a = 1;\n");
     await Bun.write(join(repo, "b.ts"), "export const b = 1;\n");
+    await mkdir(join(repo, "routes"), { recursive: true });
+    await Bun.write(join(repo, "routes/[id].ts"), "export const route = 'old';\n");
+    await Bun.write(join(repo, "routes/i.ts"), "export const decoy = 1;\n");
     const mergeBase = await commit("base");
     await Bun.write(join(repo, "a.ts"), "export const a = 2;\n");
     await Bun.write(join(repo, "b.ts"), "export const b = 2;\n");
+    await Bun.write(join(repo, "routes/[id].ts"), "export const route = 'new';\n");
+    await Bun.write(join(repo, "routes/i.ts"), "export const decoy = 2;\n");
     const head = await commit("change");
     prepared = {
       repoPath: repo,
       refs: { currentBranch: "feature", currentCommit: head, baseBranch: "main", baseCommit: mergeBase, mergeBase },
       snapshot: { dir: snapshot, commit: head, excludedPaths: [] },
-      changedFiles: changed("a.ts", "b.ts"),
+      changedFiles: changed("a.ts", "b.ts", "routes/[id].ts", "routes/i.ts"),
     } as unknown as PreparedReview;
   });
 
@@ -210,6 +215,13 @@ describe("writeSliceDiffs", () => {
     expect(a).not.toContain("b.ts");
     expect(b).toContain("+export const b = 2;");
     expect(b).not.toContain("a.ts");
+  });
+
+  test("treats glob characters in slice file names as literals", async () => {
+    const paths = await writeSliceDiffs(prepared, [slice("route", ["routes/[id].ts"]), slice("other", ["a.ts"])]);
+    const diff = await Bun.file(join(snapshot, paths.get("route") ?? "")).text();
+    expect(diff).toContain("+export const route = 'new';");
+    expect(diff).not.toContain("routes/i.ts");
   });
 });
 

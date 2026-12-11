@@ -315,6 +315,11 @@ function limitations(input: ReportInput): string[] {
   return items;
 }
 
+function verifyIndex(name: string): number {
+  const index = Number(name.slice(VERIFY_SESSION_PREFIX.length + 1));
+  return Number.isFinite(index) ? index : Number.MAX_SAFE_INTEGER;
+}
+
 // One row per session, in pipeline order.
 type SessionRow = { name: string; result?: string; costUsd?: number };
 
@@ -331,7 +336,7 @@ function sessionRows(input: ReportInput): SessionRow[] {
       ...input.sessions.map((session) => session.name).filter((name) => name.startsWith(`${VERIFY_SESSION_PREFIX}-`)),
       ...failedVerifiers,
     ]),
-  ];
+  ].sort((a, b) => verifyIndex(a) - verifyIndex(b) || a.localeCompare(b));
   const planRan = input.plan !== undefined || input.planError !== undefined;
   return [
     ...(planRan ? [row(PLAN_SESSION, input.planError ? "failed" : input.plan?.reusedFromRun ? "reused" : "done")] : []),
