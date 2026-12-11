@@ -59,9 +59,9 @@ import { reviewWarnings } from "./pipeline/warnings.ts";
 import { fetchPullRequest, findPullRequest, type PullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
 import { ProgressView } from "./progress.ts";
-import { formatCost, formatModelEffort, formatTokens, plural } from "./format.ts";
+import { formatCost, formatModelEffort, formatTokens, nounFor, plural } from "./format.ts";
 import { formatForStdout, renderReport, renderReportYaml, reportFormat, type ReportInput } from "./report.ts";
-import type { Finding, ReviewPlan, VerifiedGroup } from "./schema.ts";
+import type { Finding, ReviewPlan, VerifiedGroup, VerifierItem } from "./schema.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 
 const INTERRUPTED_EXIT_CODE = 130;
@@ -461,9 +461,7 @@ function planDetail(plan: ReviewPlan): string {
     : plan.userSupplied
       ? "from your description"
       : "inferred";
-  return [source, plural(plan.slices.length, "slice"), ...(plan.reusedFromRun ? [`reused from run ${plan.reusedFromRun}`] : [])].join(
-    " · ",
-  );
+  return [source, ...(plan.reusedFromRun ? [`reused from run ${plan.reusedFromRun}`] : [])].join(" · ");
 }
 
 // Reuses the plan of an earlier run with the same plan prompts, so repeated runs on one commit share a plan.
@@ -484,10 +482,6 @@ async function resolvePlan(
   return planReview(prepared, { description, repoGuidance, profile });
 }
 
-function lensDetail(result: LensResult): string {
-  return result.status === "completed" ? plural(result.findings.length, "finding") : result.error;
-}
-
 async function reviewWithBoard(
   prepared: PreparedReview,
   plan: ReviewPlan,
@@ -498,9 +492,9 @@ async function reviewWithBoard(
   concurrency: number | undefined,
 ): Promise<{ results: LensResult[]; sharedPrompt: string }> {
   view.beginBoard(
-    `Review · ${formatModelEffort(profile.model, profile.effort)}`,
+    "Review",
     buildReviewTasks(plan, { lenses, sliceDiffs }).map((task) => ({ key: task.id, label: task.label, group: task.group })),
-    "finding",
+    (count) => nounFor(count, "finding"),
   );
   const review = await runLenses(prepared, plan, {
     lenses,
@@ -509,9 +503,7 @@ async function reviewWithBoard(
     concurrency,
     onStart: (task) => view.start(task.id, task.label),
     onEnd: (task, result) =>
-      result.status === "completed"
-        ? view.succeed(task.id, lensDetail(result), result.findings.length)
-        : view.fail(task.id, lensDetail(result)),
+      result.status === "completed" ? view.succeed(task.id, { count: result.findings.length }) : view.fail(task.id, result.error),
   });
   view.endBoard();
   return review;
@@ -528,7 +520,13 @@ async function dedupeWithProgress(
   view.start(DEDUPE_SESSION, "Dedupe");
   const dedupe = await dedupeFindings(findings, { plan, profile });
   if (dedupe.error) view.fail(DEDUPE_SESSION, `findings left ungrouped: ${dedupe.error}`);
-  else view.succeed(DEDUPE_SESSION, plural(dedupe.groups.length, "candidate"));
+  else {
+    view.succeed(DEDUPE_SESSION, {
+      count: dedupe.groups.length,
+      unit: nounFor(dedupe.groups.length, "candidate"),
+      detail: `from ${plural(findings.length, "finding")}`,
+    });
+  }
   return dedupe;
 }
 
@@ -543,9 +541,9 @@ async function verifyWithBoard(
 ): Promise<VerifyResult> {
   const findingsById = new Map(findings.map((finding) => [finding.id, finding]));
   view.beginBoard(
-    `Verify · ${formatModelEffort(profile.model, profile.effort)}`,
+    "Verify",
     batchCandidates(dedupe.groups, findingsById).map((batch) => ({ key: batch.id, label: batch.id })),
-    "kept",
+    () => "kept",
   );
   const verify = await verifyCandidates(prepared, dedupe.groups, findings, {
     sharedPrompt,
@@ -553,11 +551,20 @@ async function verifyWithBoard(
     concurrency: options.concurrency,
     includeLow: options.includeLow,
     onBatchStart: (batch) => view.start(batch.id, batch.id),
-    onBatchEnd: (batch, { kept, dropped, error }) =>
-      error ? view.fail(batch.id, error) : view.succeed(batch.id, `${kept} kept · ${dropped} dropped`, kept),
+    onBatchEnd: (batch, { kept, verdicts, error }) =>
+      error ? view.fail(batch.id, error) : view.succeed(batch.id, { count: kept, detail: verdictDetail(verdicts) }),
   });
-  view.endBoard();
+  view.endBoard({ count: verify.stats.kept, unit: "kept", detail: `${verify.stats.dropped} dropped` });
   return verify;
+}
+
+// What one verifier decided, such as "medium · dropped: speculative".
+function verdictDetail(verdicts: readonly VerifierItem[]): string {
+  const kept = verdicts.flatMap((verdict) => (verdict.verdict === "keep" && verdict.priority ? [verdict.priority] : []));
+  const dropped = verdicts.flatMap((verdict) =>
+    verdict.verdict === "drop" && verdict.dropReason ? [verdict.dropReason.replaceAll("_", " ")] : [],
+  );
+  return [kept.join(", "), dropped.length > 0 ? `dropped: ${dropped.join(", ")}` : ""].filter(Boolean).join(" · ");
 }
 
 // Skipped when there are too few shown groups to connect. A failed session leaves the report without a structure
@@ -574,7 +581,10 @@ async function synthesizeWithProgress(
   view.start(SYNTHESIS_SESSION, "Synthesis");
   const synthesis = await synthesize({ prepared, plan, groups, findings, profile });
   if (synthesis.error) view.fail(SYNTHESIS_SESSION, synthesis.error);
-  else view.succeed(SYNTHESIS_SESSION, synthesis.items.length > 0 ? plural(synthesis.items.length, "item") : "nothing connects");
+  else {
+    const items = synthesis.items.length;
+    view.succeed(SYNTHESIS_SESSION, items > 0 ? { count: items, unit: nounFor(items, "item") } : { detail: "nothing connects" });
+  }
   return synthesis;
 }
 
@@ -591,12 +601,12 @@ async function authorDescription(
   view.start("pull-request", "Pull request");
   const lookup = await findPullRequest(prepared);
   if (!lookup.pullRequest) {
-    view.succeed("pull-request", `none used: ${lookup.reason}`);
+    view.succeed("pull-request", { detail: `none used: ${lookup.reason}` });
     return undefined;
   }
   const pr = lookup.pullRequest;
   const stale = pr.headRefOid === prepared.refs.currentCommit ? [] : ["head differs from the reviewed commit"];
-  view.succeed("pull-request", [`#${pr.number} ${pr.state.toLowerCase()}`, ...stale].join(" · "));
+  view.succeed("pull-request", { detail: [`#${pr.number} ${pr.state.toLowerCase()}`, ...stale].join(" · ") });
   return descriptionFromPullRequest(pr);
 }
 
@@ -674,10 +684,13 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
     "prepare",
     "Snapshot",
     () => prepare({ repoPath: process.cwd(), ...options, ...refs }),
-    (result) =>
-      `${result.refs.currentBranch} vs ${result.refs.baseBranch} · ${plural(result.changedFiles.length, "file")}`,
+    (result) => ({
+      count: result.changedFiles.length,
+      unit: nounFor(result.changedFiles.length, "file"),
+      detail: `${result.refs.currentBranch} vs ${result.refs.baseBranch}`,
+    }),
   );
-  for (const warning of await reviewWarnings(prepared)) view.note(warning);
+  for (const warning of await reviewWarnings(prepared)) view.warn(warning);
   try {
     if (prepared.changedFiles.length === 0) {
       const { currentBranch, baseBranch } = prepared.refs;
@@ -719,7 +732,7 @@ async function reviewAndReport(
     view.start(PLAN_SESSION, "Plan");
     try {
       plan = await resolvePlan(prepared, description, options, profile, recording, view);
-      view.succeed(PLAN_SESSION, planDetail(plan));
+      view.succeed(PLAN_SESSION, { count: plan.slices.length, unit: nounFor(plan.slices.length, "slice"), detail: planDetail(plan) });
     } catch (error) {
       planError = error instanceof Error ? error.message : String(error);
       plan = planFromAuthor(prepared, description);
@@ -750,16 +763,6 @@ async function reviewAndReport(
       : await synthesizeWithProgress(prepared, plan, shownGroups, findings, profile, view);
 
     const failed = lensResults.filter((result) => result.status === "failed").length;
-    view.finish(
-      [
-        plural(shownGroups.length, "finding"),
-        ...(failed > 0 ? [`${plural(failed, "review task")} failed`] : []),
-        formatTokens(view.tokens),
-        formatCost(view.costUsd),
-        ...(run ? [`run ${run.name}`] : []),
-      ].join(" · "),
-    );
-    view.stop();
     const reportInput: ReportInput = {
       prepared,
       plan,
@@ -775,13 +778,28 @@ async function reviewAndReport(
       only: options.only?.map((lens) => lens.id),
     };
     report = renderReport(reportInput);
+    // History keeps the Markdown. The file gets the format its extension asks for.
     if (options.output) {
-      // History keeps the Markdown. The file gets the format its extension asks for.
       await Bun.write(options.output, reportFormat(options.output) === "yaml" ? renderReportYaml(reportInput) : report);
-      process.stderr.write(`Report written to ${options.output}\n`);
-    } else {
-      process.stdout.write(`\n${formatForStdout(report)}`);
     }
+    const { hiddenLow } = verify.stats;
+    view.stage("Report", {
+      count: shownGroups.length,
+      unit: nounFor(shownGroups.length, "finding"),
+      detail: [
+        ...(hiddenLow > 0 ? [`${hiddenLow} low hidden · --include-low shows them`] : []),
+        ...(options.output ? [`written to ${options.output}`] : []),
+      ].join(" · "),
+    });
+    view.finish(
+      [
+        ...(failed > 0 ? [`${plural(failed, "review task")} failed`] : []),
+        formatTokens(view.tokens),
+        formatCost(view.costUsd),
+        ...(run ? [`run ${run.name}`] : []),
+      ].join(" · "),
+    );
+    if (!options.output) process.stdout.write(`\n${formatForStdout(report)}`);
     if (lensResults.length > 0 && failed === lensResults.length) {
       throw new Error("Every review task failed. See Limitations in the report.");
     }

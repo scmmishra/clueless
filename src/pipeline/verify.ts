@@ -44,7 +44,8 @@ export type VerifyOptions = {
   // Shows kept low-priority groups. They are hidden by default.
   includeLow?: boolean;
   onBatchStart?: (batch: VerifyBatch) => void;
-  onBatchEnd?: (batch: VerifyBatch, summary: { kept: number; dropped: number; error?: string }) => void;
+  // kept counts candidates without a drop verdict, so a failed batch keeps all of its candidates.
+  onBatchEnd?: (batch: VerifyBatch, summary: { kept: number; verdicts: VerifierItem[]; error?: string }) => void;
   // Replaces the verifier session. Tests use it.
   runBatch?: (batch: VerifyBatch) => Promise<VerifierItem[]>;
 };
@@ -218,12 +219,13 @@ export async function verifyCandidates(
       for (const verdict of await runBatch(batch)) {
         if (ids.has(verdict.candidateId) && !own.has(verdict.candidateId)) own.set(verdict.candidateId, verdict);
       }
-      const dropped = [...own.values()].filter((verdict) => verdict.verdict === "drop").length;
-      options.onBatchEnd?.(batch, { kept: ids.size - dropped, dropped });
-      return { batch, verdicts: [...own.values()] };
+      const verdicts = [...own.values()];
+      const dropped = verdicts.filter((verdict) => verdict.verdict === "drop").length;
+      options.onBatchEnd?.(batch, { kept: ids.size - dropped, verdicts });
+      return { batch, verdicts };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      options.onBatchEnd?.(batch, { kept: ids.size, dropped: 0, error: message });
+      options.onBatchEnd?.(batch, { kept: ids.size, verdicts: [], error: message });
       return { batch, verdicts: [], error: message };
     }
   });

@@ -1,16 +1,24 @@
-import { styleText } from "node:util";
+import { stripVTControlCharacters, styleText } from "node:util";
 import { intro, log, outro, spinner, type SpinnerResult } from "@clack/prompts";
 import { logUpdateStderr } from "log-update";
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { SessionStats } from "./agent.ts";
-import { formatCost, formatTokens, plural } from "./format.ts";
+import { plural } from "./format.ts";
 
 type Style = Parameters<typeof styleText>[0];
 
 const MAX_ERROR_LENGTH = 100;
-const LABEL_WIDTH = 20;
 const SPINNER_FRAMES = ["◒", "◐", "◓", "◑"];
 const FRAME_INTERVAL_MS = 120;
+
+// Every row uses these columns: label, count, unit, detail and time. A board's task rows leave the label empty, so
+// their counts sit under the stage counts and one column of numbers runs down the view.
+const LABEL_WIDTH = 14;
+const COUNT_WIDTH = 4;
+const COUNT_GAP = "  ";
+const UNIT_WIDTH = 12;
+const DETAIL_WIDTH = 38;
+const TIME_WIDTH = 7;
 
 export function formatDuration(ms: number): string {
   const seconds = Math.round(ms / 1000);
@@ -34,36 +42,71 @@ export function countTokens(modelUsage: Record<string, ModelUsage>): number {
   );
 }
 
-type BoardStatus = "queued" | "running" | "done" | "failed";
+// What a finished step produced. The count and its unit fill the number columns, as in "13 findings". The caller
+// picks the unit's form for the count.
+export type Outcome = { count?: number; unit?: string; detail?: string };
 
-// A board row's fields, in column order: result, turns, tokens, cost and time. An empty field keeps its column.
-type Cells = [string, string, string, string, string];
-// The result reads as text. The numbers line up on their last digit.
-const CELL_ALIGN = ["left", "right", "right", "right", "right"] as const;
-const CELL_GAP = "   ";
+// The cells of one row. Cells may carry styles, which take no width.
+export type RowCells = { label?: string; count?: string; unit?: string; detail?: string; time?: string; note?: string };
+
+// A cell longer than its column pushes the rest of the row right, so nothing is cut.
+export function layoutRow(cells: RowCells): string {
+  return [
+    padEnd(cells.label ?? "", LABEL_WIDTH),
+    padStart(cells.count ?? "", COUNT_WIDTH),
+    COUNT_GAP,
+    padEnd(cells.unit ?? "", UNIT_WIDTH),
+    padEnd(cells.detail ?? "", DETAIL_WIDTH),
+    padStart(cells.time ?? "", TIME_WIDTH),
+    cells.note ? `${COUNT_GAP}${cells.note}` : "",
+  ]
+    .join("")
+    .trimEnd();
+}
+
+function width(text: string): number {
+  return stripVTControlCharacters(text).length;
+}
+
+// Keeps one space after a cell that fills its column, so neighbouring cells never touch.
+function padEnd(text: string, size: number): string {
+  if (!text) return " ".repeat(size);
+  return text + " ".repeat(Math.max(1, size - width(text)));
+}
+
+function padStart(text: string, size: number): string {
+  return " ".repeat(Math.max(0, size - width(text))) + text;
+}
+
+type BoardStatus = "queued" | "running" | "done" | "failed";
 
 type BoardEntry = {
   label: string;
-  // Tasks with a group are listed under a heading that totals the group.
+  // The slice a review task covers. Shown in the detail column.
   group?: string;
   status: BoardStatus;
   startedAt?: number;
-  cells?: Cells;
-  // A failure's message, which follows the columns because it can be any length.
-  note?: string;
-  // What a finished task produced, such as findings. Summed in its group's heading.
+  endedAt?: number;
+  // What a finished task produced, such as findings. Summed in the board's stage row.
   count?: number;
+  detail?: string;
+  // A failure's message, which follows the time because it can be any length.
+  note?: string;
 };
 
 type Board = {
-  title: string;
+  label: string;
+  // The unit for the summed count, such as "findings".
+  unit: (count: number) => string;
+  startedAt: number;
   entries: Map<string, BoardEntry>;
-  // The noun for each task's count, such as "finding".
-  countNoun?: string;
+  // Set when the board ends. Replaces the running count and detail.
+  outcome?: Outcome;
 };
 
 // Writes run progress to stderr, so stdout carries only the report.
-// Single tasks share one spinner. A group of parallel tasks gets a board that lists every task.
+// Single tasks share one spinner and print one row when they end. A group of parallel tasks gets a board: a stage
+// row with one row under it for each task.
 export class ProgressView {
   private readonly output = process.stderr;
   // Clack puts a blank guide line before each entry by default. Leaving it out keeps the run compact.
@@ -100,6 +143,11 @@ export class ProgressView {
     this.write(() => log.info(this.style("dim", text), this.logOptions));
   }
 
+  // Something the user should know before trusting the review.
+  warn(text: string): void {
+    this.write(() => log.warn(text, this.logOptions));
+  }
+
   // A session that ended without a result reports no cost.
   recordSession(stats: SessionStats): void {
     if (!stats.usage) return;
@@ -110,15 +158,16 @@ export class ProgressView {
   }
 
   // Shows every task in the group as queued until it starts.
-  beginBoard(title: string, tasks: readonly { key: string; label: string; group?: string }[], countNoun?: string): void {
+  beginBoard(label: string, tasks: readonly { key: string; label: string; group?: string }[], unit: (count: number) => string): void {
     this.clearSpinner();
     this.board = {
-      title,
+      label,
+      unit,
+      startedAt: Date.now(),
       entries: new Map(tasks.map((task) => [task.key, { label: task.label, group: task.group, status: "queued" }])),
-      countNoun,
     };
     if (!this.animated) {
-      log.step(title, this.logOptions);
+      log.step(label, this.logOptions);
       return;
     }
     this.boardTimer = setInterval(() => {
@@ -128,13 +177,18 @@ export class ProgressView {
     this.renderBoard();
   }
 
-  endBoard(): void {
-    if (!this.board) return;
+  // Without an outcome, the stage row sums the task counts and says how many sessions ran.
+  endBoard(outcome?: Outcome): void {
+    const board = this.board;
+    if (!board) return;
     if (this.boardTimer) clearInterval(this.boardTimer);
     this.boardTimer = undefined;
+    board.outcome = outcome ?? this.boardOutcome(board);
     if (this.animated) {
       this.renderBoard();
       logUpdateStderr.done();
+    } else {
+      log.success(this.stageRow(board.label, board.outcome, formatDuration(Date.now() - board.startedAt)), this.logOptions);
     }
     this.board = undefined;
   }
@@ -144,7 +198,7 @@ export class ProgressView {
     if (entry) {
       entry.status = "running";
       entry.startedAt = Date.now();
-      if (!this.animated) log.message(this.style("dim", `${label} started`), this.logOptions);
+      if (!this.animated) log.message(this.style("dim", `${[entry.group, label].filter(Boolean).join(" · ")} started`), this.logOptions);
       else this.renderBoard();
       return;
     }
@@ -153,29 +207,44 @@ export class ProgressView {
     this.refreshSpinner();
   }
 
-  succeed(key: string, detail?: string, count?: number): void {
-    if (this.endBoardEntry(key, "done", detail, count)) return;
-    const line = this.endLine(key, detail);
-    this.write(() => log.success(line, this.logOptions));
+  succeed(key: string, outcome: Outcome = {}): void {
+    const entry = this.board?.entries.get(key);
+    if (entry) {
+      this.endEntry(entry, "done", outcome);
+      return;
+    }
+    const task = this.endTask(key);
+    this.write(() => log.success(this.stageRow(task.label, outcome, task.time), this.logOptions));
   }
 
-  fail(key: string, detail: string): void {
-    const short = shorten(detail);
-    if (this.endBoardEntry(key, "failed", short)) return;
-    const line = this.endLine(key, short);
-    this.write(() => log.error(line, this.logOptions));
+  fail(key: string, message: string): void {
+    const short = shorten(message);
+    const entry = this.board?.entries.get(key);
+    if (entry) {
+      this.endEntry(entry, "failed", { detail: short });
+      return;
+    }
+    const task = this.endTask(key);
+    this.write(() => log.error(layoutRow({ label: this.style("bold", task.label), detail: short, time: this.dim(task.time) }), this.logOptions));
   }
 
-  async task<T>(key: string, label: string, run: () => Promise<T>, describe?: (result: T) => string): Promise<T> {
+  // A string from describe is the detail alone.
+  async task<T>(key: string, label: string, run: () => Promise<T>, describe?: (result: T) => Outcome | string): Promise<T> {
     this.start(key, label);
     try {
       const result = await run();
-      this.succeed(key, describe?.(result));
+      const outcome = describe?.(result);
+      this.succeed(key, typeof outcome === "string" ? { detail: outcome } : outcome);
       return result;
     } catch (error) {
       this.fail(key, error instanceof Error ? error.message : String(error));
       throw error;
     }
+  }
+
+  // A finished row with no task behind it, such as the report.
+  stage(label: string, outcome: Outcome): void {
+    this.write(() => log.success(this.stageRow(label, outcome), this.logOptions));
   }
 
   finish(summary: string): void {
@@ -188,123 +257,96 @@ export class ProgressView {
     this.clearSpinner();
   }
 
-  private endBoardEntry(key: string, status: "done" | "failed", detail?: string, count?: number): boolean {
-    const entry = this.board?.entries.get(key);
-    if (!entry) return false;
+  private stageRow(label: string, outcome: Outcome, time?: string): string {
+    return layoutRow({
+      label: this.style("bold", label),
+      count: outcome.count === undefined ? "" : this.style("bold", String(outcome.count)),
+      unit: outcome.unit,
+      detail: this.dim(outcome.detail),
+      time: this.dim(time),
+    });
+  }
+
+  private endEntry(entry: BoardEntry, status: "done" | "failed", outcome: Outcome): void {
     entry.status = status;
-    entry.count = count;
-    entry.cells = this.cells(key, status === "failed" ? "failed" : detail, entry.startedAt);
-    if (status === "failed") entry.note = detail;
-    if (this.animated) {
-      this.renderBoard();
+    entry.endedAt = Date.now();
+    if (status === "done") {
+      entry.count = outcome.count;
+      entry.detail = outcome.detail;
     } else {
-      // Without redraws each task prints once, so there are no rows to line up with.
-      const print = status === "done" ? log.success : log.error;
-      print(this.formatLine(entry.label, this.details(key, detail, entry.startedAt)), this.logOptions);
+      entry.note = outcome.detail;
     }
-    return true;
+    if (this.animated) this.renderBoard();
+    // Without redraws each task prints once, when it ends.
+    else (status === "done" ? log.success : log.error)(this.entryRow(entry), this.logOptions);
+  }
+
+  private endTask(key: string): { label: string; time: string } {
+    const task = this.running.get(key);
+    this.running.delete(key);
+    return { label: task?.label ?? key, time: task ? formatDuration(Date.now() - task.startedAt) : "" };
   }
 
   private renderBoard(): void {
-    if (!this.board) return;
     const board = this.board;
-    const entries = [...board.entries.values()];
-    const finished = entries.filter(isFinished).length;
+    if (!board) return;
+    const done = board.outcome !== undefined;
+    const symbol = done ? this.style("green", "◆") : this.style("magenta", this.spinnerFrame());
     const guide = this.style("gray", "│");
-    // Headings and tasks share the columns, so every number sits under the one above it.
-    const rows: { head: string; cells?: Cells; note?: string }[] = [];
-    let group: string | undefined;
-    for (const entry of entries) {
-      if (entry.group && entry.group !== group) {
-        group = entry.group;
-        rows.push({ head: this.style("bold", group.padEnd(LABEL_WIDTH + 2)), cells: this.groupCells(board, group) });
-      }
-      rows.push({ head: `${this.boardSymbol(entry.status)} ${this.boardLabel(entry)}`, ...this.boardCells(entry) });
-    }
-    const columns = alignColumns(rows.map((row) => row.cells));
-    const lines = [`${this.style("cyan", "◇")}  ${board.title} ${this.style("dim", `${finished}/${entries.length}`)}`];
-    rows.forEach((row, index) => {
-      const detail = [columns[index], row.note].filter(Boolean).join(CELL_GAP);
-      lines.push(`${guide}  ${row.head} ${this.style("dim", detail)}`.trimEnd());
-    });
+    const time = formatDuration(Date.now() - board.startedAt);
+    const lines = [
+      `${symbol}  ${this.stageRow(board.label, board.outcome ?? this.runningOutcome(board), time)}`,
+      ...[...board.entries.values()].map((entry) => `${guide}  ${this.entryRow(entry)}`),
+    ];
     logUpdateStderr(lines.join("\n"));
   }
 
-  // A group heading totals the tasks in the group that have finished. It has no turns or time.
-  private groupCells(board: Board, group: string): Cells | undefined {
-    const done = [...board.entries].filter(([, entry]) => entry.group === group && isFinished(entry));
-    if (done.length === 0) return undefined;
-    const count = done.reduce((sum, [, entry]) => sum + (entry.count ?? 0), 0);
-    const stats = done.flatMap(([key]) => this.sessionStats(key));
-    const tokens = stats.reduce((sum, entry) => sum + entry.tokens, 0);
-    const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
-    return [
-      board.countNoun ? plural(count, board.countNoun) : "",
-      "",
-      stats.length > 0 ? formatTokens(tokens) : "",
-      stats.length > 0 ? formatCost(costUsd) : "",
-      "",
-    ];
+  private runningOutcome(board: Board): Outcome {
+    const entries = [...board.entries.values()];
+    const finished = entries.filter(isFinished);
+    if (finished.length === 0) return { detail: `${plural(entries.length, "session")} queued` };
+    const count = sumCounts(finished);
+    return { count, unit: board.unit(count), detail: `${finished.length} of ${entries.length} sessions done` };
   }
 
-  // A task may run several sessions, named "<key>" and "<key>:<step>".
-  private sessionStats(key: string): SessionCost[] {
-    return [...this.stats.values()].filter((entry) => entry.name === key || entry.name.startsWith(`${key}:`));
+  private boardOutcome(board: Board): Outcome {
+    const entries = [...board.entries.values()];
+    const count = sumCounts(entries.filter(isFinished));
+    const failed = entries.filter((entry) => entry.status === "failed").length;
+    const detail = [`from ${plural(entries.length, "session")}`, ...(failed > 0 ? [`${failed} failed`] : [])].join(" · ");
+    return { count, unit: board.unit(count), detail };
   }
 
-  private boardSymbol(status: BoardStatus): string {
-    switch (status) {
+  // A task row: its count or status mark, its label, then its slice or what it found.
+  private entryRow(entry: BoardEntry): string {
+    const quiet = entry.status === "queued" || (entry.status === "done" && entry.count === 0);
+    const detail = [entry.group, entry.detail].filter(Boolean).join(" · ");
+    const time = entry.startedAt ? formatDuration((entry.endedAt ?? Date.now()) - entry.startedAt) : "";
+    return layoutRow({
+      count: this.entryMark(entry),
+      unit: quiet ? this.dim(entry.label) : entry.label,
+      detail: this.dim(detail),
+      time: this.dim(time),
+      note: entry.note && this.style("red", entry.note),
+    });
+  }
+
+  private entryMark(entry: BoardEntry): string {
+    switch (entry.status) {
       case "queued":
         return this.style("gray", "○");
       case "running":
-        return this.style("magenta", SPINNER_FRAMES[this.frame % SPINNER_FRAMES.length] ?? "◒");
-      case "done":
-        return this.style("green", "◆");
+        return this.style("magenta", this.spinnerFrame());
       case "failed":
         return this.style("red", "■");
+      case "done":
+        if (entry.count === undefined) return this.style("green", "◆");
+        return entry.count === 0 ? this.dim("0") : this.style("bold", String(entry.count));
     }
   }
 
-  private boardLabel(entry: BoardEntry): string {
-    return entry.status === "queued" ? this.style("gray", entry.label.padEnd(LABEL_WIDTH)) : entry.label.padEnd(LABEL_WIDTH);
-  }
-
-  private boardCells(entry: BoardEntry): { cells?: Cells; note?: string } {
-    if (entry.status === "queued") return {};
-    if (entry.status === "running") {
-      return { cells: ["running", "", "", "", formatDuration(Date.now() - (entry.startedAt ?? Date.now()))] };
-    }
-    return { cells: entry.cells, note: entry.note };
-  }
-
-  private cells(key: string, result: string | undefined, startedAt: number | undefined): Cells {
-    const stats = this.sessionStats(key);
-    const turns = stats.reduce((sum, entry) => sum + entry.turns, 0);
-    const tokens = stats.reduce((sum, entry) => sum + entry.tokens, 0);
-    const costUsd = stats.reduce((sum, entry) => sum + entry.costUsd, 0);
-    const hasStats = stats.length > 0;
-    return [
-      result ?? "",
-      hasStats ? plural(turns, "turn") : "",
-      hasStats ? formatTokens(tokens) : "",
-      hasStats ? formatCost(costUsd) : "",
-      startedAt ? formatDuration(Date.now() - startedAt) : "",
-    ];
-  }
-
-  private details(key: string, detail: string | undefined, startedAt: number | undefined): string {
-    const [, ...rest] = this.cells(key, detail, startedAt);
-    return [detail, ...rest].filter(Boolean).join(" · ");
-  }
-
-  private formatLine(label: string, detail?: string): string {
-    return `${label.padEnd(LABEL_WIDTH)} ${this.style("dim", detail ?? "")}`.trimEnd();
-  }
-
-  private endLine(key: string, detail?: string): string {
-    const task = this.running.get(key);
-    this.running.delete(key);
-    return this.formatLine(task?.label ?? key, this.details(key, detail, task?.startedAt));
+  private spinnerFrame(): string {
+    return SPINNER_FRAMES[this.frame % SPINNER_FRAMES.length] ?? "◒";
   }
 
   // Logging while the spinner draws would interleave output, so clear it first.
@@ -334,39 +376,18 @@ export class ProgressView {
     this.activeSpinner = undefined;
   }
 
+  // Leaves empty text unstyled, so an empty cell adds no escape codes.
+  private dim(text: string | undefined): string {
+    return text ? this.style("dim", text) : "";
+  }
+
   private style(format: Style, text: string): string {
     return styleText(format, text, { stream: this.output });
   }
 }
 
-// Pads each row's cells to the widest value in its column. A column that is empty in every row takes no space.
-// Rows without cells come back as empty strings.
-export function alignColumns(rows: readonly (readonly string[] | undefined)[]): string[] {
-  const aligned = rows.map((row) => row && alignCounts(rows, row));
-  const widths = CELL_ALIGN.map((_, column) => Math.max(0, ...aligned.map((row) => row?.[column]?.length ?? 0)));
-  return aligned.map((row) => {
-    if (!row) return "";
-    return widths
-      .flatMap((width, column) => {
-        if (width === 0) return [];
-        const value = row[column] ?? "";
-        return [CELL_ALIGN[column] === "right" ? value.padStart(width) : value.padEnd(width)];
-      })
-      .join(CELL_GAP)
-      .trimEnd();
-  });
-}
-
-const COUNT = /^(\d+)( .*)$/;
-
-// A text column that starts with a count, such as "14 findings", right-aligns the count so the nouns line up.
-function alignCounts(rows: readonly (readonly string[] | undefined)[], row: readonly string[]): string[] {
-  return row.map((value, column) => {
-    const match = CELL_ALIGN[column] === "left" ? COUNT.exec(value) : null;
-    if (!match) return value;
-    const digits = Math.max(...rows.map((other) => COUNT.exec(other?.[column] ?? "")?.[1]?.length ?? 0));
-    return `${match[1]?.padStart(digits)}${match[2]}`;
-  });
+function sumCounts(entries: readonly BoardEntry[]): number {
+  return entries.reduce((sum, entry) => sum + (entry.count ?? 0), 0);
 }
 
 function isFinished(entry: BoardEntry): boolean {

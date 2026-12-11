@@ -296,7 +296,7 @@ describe("verifyCandidates", () => {
 
   test("keeps a failed batch's candidates unverified and records the error", async () => {
     const { candidates, findingsById } = fixture(["a.ts", "b.ts", "c.ts"]);
-    const ends: [string, { kept: number; dropped: number; error?: string }][] = [];
+    const ends: [string, { kept: number; verdicts: VerifierItem[]; error?: string }][] = [];
     const starts: string[] = [];
     const result = await verifyCandidates(prepared, candidates, [...findingsById.values()], {
       sharedPrompt: "shared",
@@ -310,9 +310,9 @@ describe("verifyCandidates", () => {
     });
     expect(starts.sort()).toEqual(["verify-1", "verify-2", "verify-3"]);
     expect(Object.fromEntries(ends)).toEqual({
-      "verify-1": { kept: 0, dropped: 1 },
-      "verify-2": { kept: 1, dropped: 0, error: "session timed out" },
-      "verify-3": { kept: 0, dropped: 1 },
+      "verify-1": { kept: 0, verdicts: [drop("c1")] },
+      "verify-2": { kept: 1, verdicts: [], error: "session timed out" },
+      "verify-3": { kept: 0, verdicts: [drop("c3")] },
     });
     expect(result.errors).toEqual(["verify-2: session timed out"]);
     const c2 = result.groups.find((group) => group.id === "c2");

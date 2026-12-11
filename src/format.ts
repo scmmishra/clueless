@@ -1,7 +1,12 @@
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 
 export function plural(count: number, noun: string): string {
-  return `${count} ${count === 1 ? noun : `${noun}s`}`;
+  return `${count} ${nounFor(count, noun)}`;
+}
+
+// The noun alone, for a count shown in its own column.
+export function nounFor(count: number, noun: string): string {
+  return count === 1 ? noun : `${noun}s`;
 }
 
 // Null effort means the model does not support effort.

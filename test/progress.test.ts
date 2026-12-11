@@ -1,46 +1,31 @@
 import { describe, expect, test } from "bun:test";
-import { alignColumns } from "../src/progress.ts";
+import { styleText } from "node:util";
+import { layoutRow } from "../src/progress.ts";
 
-describe("alignColumns", () => {
-  test("pads the result to the left and the numbers to the right", () => {
-    expect(
-      alignColumns([
-        ["0 findings", "10 turns", "18.3k tokens", "~$0.23", "1m 03s"],
-        ["1 finding", "7 turns", "12k tokens", "~$0.15", "43s"],
-      ]),
-    ).toEqual([
-      "0 findings   10 turns   18.3k tokens   ~$0.23   1m 03s",
-      "1 finding     7 turns     12k tokens   ~$0.15      43s",
-    ]);
+describe("layoutRow", () => {
+  test("puts a stage's count and its tasks' counts in the same column", () => {
+    const stage = layoutRow({ label: "Review", count: "13", unit: "findings", detail: "from 11 sessions", time: "1m 42s" });
+    const task = layoutRow({ count: "1", unit: "correctness", detail: "Lens prompts", time: "22s" });
+    expect(stage.indexOf("13") + 1).toBe(task.indexOf("1"));
+    expect(stage.indexOf("findings")).toBe(task.indexOf("correctness"));
+    expect(stage.length).toBe(task.length);
   });
 
-  test("keeps the time column for rows with empty fields", () => {
-    expect(
-      alignColumns([
-        ["1 finding", "7 turns", "12k tokens", "~$0.15", "43s"],
-        ["running", "", "", "", "1m 09s"],
-      ]),
-    ).toEqual([
-      "1 finding   7 turns   12k tokens   ~$0.15      43s",
-      "running                                     1m 09s",
-    ]);
+  test("gives styled cells the width of their text", () => {
+    const bold = (text: string) => styleText("bold", text, { validateStream: false });
+    const plain = layoutRow({ label: "Plan", count: "5", unit: "slices", time: "1m 16s" });
+    const styled = layoutRow({ label: bold("Plan"), count: bold("5"), unit: "slices", time: "1m 16s" });
+    expect(Bun.stripANSI(styled)).toBe(plain);
   });
 
-  test("right-aligns counts in the result column so the nouns line up", () => {
-    expect(
-      alignColumns([
-        ["14 findings", "", "129k tokens", "~$0.04", ""],
-        ["1 finding", "7 turns", "16.5k tokens", "~$0.01", "31s"],
-        ["running", "", "", "", "5s"],
-      ]),
-    ).toEqual([
-      "14 findings              129k tokens   ~$0.04",
-      " 1 finding    7 turns   16.5k tokens   ~$0.01   31s",
-      "running                                          5s",
-    ]);
+  test("pushes the rest of the row right when a cell is longer than its column, keeping one space", () => {
+    const row = layoutRow({ label: "Prerequisites and more", detail: "ready" });
+    expect(row).toContain("Prerequisites and more ");
+    expect(row.trimEnd().endsWith("ready")).toBe(true);
   });
 
-  test("drops columns that are empty in every row, and returns rows without cells as empty", () => {
-    expect(alignColumns([["running", "", "", "", "5s"], undefined])).toEqual(["running   5s", ""]);
+  test("puts a note after the time, and trims the space left by empty cells", () => {
+    expect(layoutRow({ count: "■", unit: "contracts", time: "5s", note: "timed out" })).toMatch(/5s {2}timed out$/);
+    expect(layoutRow({ label: "Report", count: "1", unit: "finding" })).toBe(`Report${" ".repeat(11)}1  finding`);
   });
 });
