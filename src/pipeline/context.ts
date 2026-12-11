@@ -1,4 +1,4 @@
-import type { IntentBrief } from "../schema.ts";
+import type { IntentBrief, ReviewPlan } from "../schema.ts";
 import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
 
 // Describes the change for any session that reads the snapshot.
@@ -47,5 +47,25 @@ export function describeIntent(intent: IntentBrief | undefined): string {
     ...list("The author's design. These are choices to review, not requirements:", intent.authorDesign),
     ...list("Other goals in this branch:", intent.otherGoals),
     ...list("Assumptions:", intent.assumptions),
+  ].join("\n");
+}
+
+export function describePlan(plan: ReviewPlan | undefined): string {
+  if (!plan) return "No review plan is available. Infer the intent from the diff and commits.";
+  const list = (title: string, items: readonly string[]) => (items.length > 0 ? ["", title, ...items.map((item) => `- ${item}`)] : []);
+  const slices = plan.slices.map((slice) => {
+    const count = slice.files.length === 1 ? "1 file" : `${slice.files.length} files`;
+    return `${slice.id}: ${slice.name}. ${slice.summary} (${count})`;
+  });
+  return [
+    plan.userSupplied
+      ? "Review plan, based on the author's description of the change:"
+      : "Review plan, inferred from the branch. Treat it as a hypothesis:",
+    `Outcome: ${plan.outcome}`,
+    ...list("Requirements:", plan.requirements.map((requirement) => `[${requirement.source}] ${requirement.text}`)),
+    ...list("The author's design. These are choices to review, not requirements:", plan.authorDesign),
+    ...list("Constraints. These make a choice deliberate:", plan.constraints),
+    ...list("Slices:", slices),
+    ...list("Cross-slice notes:", plan.crossSliceNotes),
   ].join("\n");
 }

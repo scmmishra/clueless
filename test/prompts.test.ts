@@ -2,7 +2,17 @@ import { describe, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { REVIEWERS, type Reviewer } from "../src/pipeline/reviewers.ts";
-import { BASE_PROMPT_FILE, loadExpertFile, loadExpertPrompt, loadOutputContract } from "../src/prompts.ts";
+import {
+  BASE_PROMPT_FILE,
+  loadDedupePrompt,
+  loadExpertFile,
+  loadExpertPrompt,
+  loadOutputContract,
+  loadPlanPrompt,
+  loadReviewerPrompt,
+  loadV2BasePrompt,
+  loadVerifyPrompt,
+} from "../src/prompts.ts";
 
 // The tests read the prompt files from disk to check the copies inlined into src/prompts.ts.
 const PROMPTS_DIR = join(import.meta.dir, "..", "prompts");
@@ -30,6 +40,33 @@ describe("expert prompts", () => {
     for (const expert of REVIEWERS.filter((reviewer: Reviewer) => reviewer.blindFirst)) {
       expect((await loadExpertFile(expert.id, "turn-1.md")).length).toBeGreaterThan(0);
       expect((await loadExpertFile(expert.id, "turn-2.md")).length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe("v2 prompts", () => {
+  const v2 = [
+    ["reviewers/base.md", () => loadV2BasePrompt()],
+    ["reviewers/correctness.md", () => loadReviewerPrompt("correctness")],
+    ["reviewers/contracts.md", () => loadReviewerPrompt("contracts")],
+    ["reviewers/structure.md", () => loadReviewerPrompt("structure")],
+    ["stages/plan.md", () => loadPlanPrompt()],
+    ["stages/dedupe.md", () => loadDedupePrompt()],
+    ["stages/verify.md", () => loadVerifyPrompt()],
+  ] as const;
+
+  for (const [path, load] of v2) {
+    test(`${path} loads and matches the file on disk`, async () => {
+      const onDisk = await readFile(join(PROMPTS_DIR, path), "utf8");
+      expect(onDisk.trim().length).toBeGreaterThan(0);
+      expect(load()).toBe(onDisk);
+    });
+  }
+
+  test("v2 prompts use no semicolons in their sentences", async () => {
+    for (const [path] of v2) {
+      const text = await readFile(join(PROMPTS_DIR, path), "utf8");
+      expect(text.replaceAll(/`[^`]*`/g, "")).not.toContain(";");
     }
   });
 });

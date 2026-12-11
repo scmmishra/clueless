@@ -44,14 +44,13 @@ export function descriptionFromPullRequest(pullRequest: PullRequest): AuthorDesc
   return { text: [pullRequest.title, pullRequest.body.trim()].filter(Boolean).join("\n\n"), pullRequest };
 }
 
-function pullRequestRef(description: AuthorDescription | undefined): PullRequestRef | undefined {
+export function pullRequestRef(description: AuthorDescription | undefined): PullRequestRef | undefined {
   const pr = description?.pullRequest;
   return pr && { number: pr.number, url: pr.url, headCommit: pr.headRefOid };
 }
 
-function intentRequest(prepared: PreparedReview, description?: AuthorDescription): string {
-  const change = describeChange(prepared);
-  if (!description) return change;
+// Lines that put the author's description before the change. Shared by the intent and plan sessions.
+export function describeAuthor(prepared: PreparedReview, description: AuthorDescription): string[] {
   const pr = description.pullRequest;
   const source = pr ? `in pull request #${pr.number}` : "as follows";
   const stale =
@@ -64,9 +63,13 @@ function intentRequest(prepared: PreparedReview, description?: AuthorDescription
     "<author_description>",
     description.text,
     "</author_description>",
-    "",
-    change,
-  ].join("\n");
+  ];
+}
+
+function intentRequest(prepared: PreparedReview, description?: AuthorDescription): string {
+  const change = describeChange(prepared);
+  if (!description) return change;
+  return [...describeAuthor(prepared, description), "", change].join("\n");
 }
 
 // The intent session's prompts. The same prompts on the same model give a brief that can be reused.
