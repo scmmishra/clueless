@@ -249,7 +249,7 @@ export function createProgram(
 
   const skill = program
     .command("skill")
-    .description("Manage the agent skill that lets a coding agent, such as Claude Code or Codex, run Clueless.");
+    .description("Manage the agent skill that lets a coding agent, such as Claude Code, Codex or Antigravity, run Clueless.");
   const agentOption = () => new Option("--agent <agent>", `act on one agent: ${AGENTS.map((agent) => agent.id).join(", ")}`).argParser(parseAgent);
   skill
     .command("install")
@@ -802,7 +802,7 @@ export const QUICK_START = `Clueless reviews a committed branch for bugs, broken
   clueless review --pr 123 -o review.md   review a pull request
   clueless label <run>                    record your verdict on each finding
   clueless feedback                       share your labels to improve Clueless
-  clueless skill install                  let Claude Code or Codex run Clueless
+  clueless skill install                  let Claude Code, Codex or Antigravity run Clueless
 
 Run clueless help <command> to see its options.
 `;

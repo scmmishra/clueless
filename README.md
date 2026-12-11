@@ -14,13 +14,13 @@ It installs to `~/.local/bin` unless you set `CLUELESS_INSTALL_DIR`.
 
 Run `clueless upgrade` to replace the binary with the latest release and update every installed copy of the agent skill. After a review, Clueless checks GitHub at most once a day and tells you when a newer release or skill exists.
 
-To let Claude Code or Codex run Clueless for you, install the agent skill. It tells the agent to ask before running a review, verify the findings against the code, and label them:
+To let Claude Code, Codex or Antigravity run Clueless for you, install the agent skill. It tells the agent to ask before running a review, verify the findings against the code, and label them:
 
 ```sh
 clueless skill install
 ```
 
-Pass `--agent claude` or `--agent codex` to skip the interactive picker. The skill installs to `~/.claude/skills/clueless` and `~/.codex/skills/clueless`. Reviews always run through Claude Code, so Codex users need Claude Code installed and logged in too.
+Pass `--agent claude`, `--agent codex` or `--agent antigravity` to skip the interactive picker. The skill installs to `~/.claude/skills/clueless`, `~/.codex/skills/clueless` and `~/.gemini/antigravity/skills/clueless`. Reviews always run through Claude Code, so Codex and Antigravity users need Claude Code installed and logged in too.
 
 The skill is read from `main` on GitHub, so skill updates need no new release. Use `clueless skill status`, `clueless skill update`, and `clueless skill remove` to manage installed copies.
 
