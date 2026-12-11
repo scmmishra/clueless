@@ -28,8 +28,6 @@ export const FindingSchema = z.object({
   consequence: z.string().min(1),
   alternative: z.string().min(1),
   tradeoff: z.string().min(1),
-  // Set by reviewers that may report findings resting on design quality alone.
-  basis: z.enum(["grounded", "judgement"]).optional(),
   // Set by Clueless when the cited range does not exist in the snapshot.
   locationNote: z.string().min(1).optional(),
 });
@@ -58,10 +56,6 @@ export const CompiledGroupSchema = z.object({
   contradictions: z.array(z.string().min(1)),
 });
 
-export const CompiledFindingsSchema = z.object({
-  groups: z.array(CompiledGroupSchema),
-});
-
 // A cause or tension that connects several compiled groups. Groups are the numbers the report shows.
 export const SynthesisItemSchema = z.object({
   kind: z.enum(["cause", "tension"]),
@@ -80,34 +74,110 @@ export const SynthesisOutputSchema = z.object({
   items: z.array(SynthesisItemSchema),
 });
 
-export const IntentBriefSchema = z.object({
+// v2: one cohesive group of changed production files that the per-slice reviewers read together.
+export const SliceSchema = z.object({
+  // A slug. Clueless sanitizes it again, because it becomes a file name.
+  id: z.string().min(1),
+  name: z.string().min(1),
+  summary: z.string().min(1),
+  files: z.array(z.string().min(1)).min(1),
+  // Tests, docs and other files that help reviewers read this slice.
+  contextFiles: z.array(z.string().min(1)),
+});
+
+// What the plan session returns. reconcilePlan makes sure every changed file is covered.
+export const ReviewPlanModelSchema = z.object({
   outcome: z.string().min(1),
   requirements: z.array(z.object({ text: z.string().min(1), source: z.enum(["stated", "inferred"]) })),
   authorDesign: z.array(z.string().min(1)),
-  otherGoals: z.array(z.string().min(1)),
-  // How far reviewers look beyond the diff. The intent step decides it, not the user.
-  reach: z.object({ level: z.enum(["fix", "extension", "system"]), reason: z.string().min(1) }),
-  assumptions: z.array(z.string().min(1)),
+  // Repo rules, PR limits, deliberate deferrals and stacked-PR context. Reviewers and verifiers respect them.
+  constraints: z.array(z.string().min(1)),
+  slices: z.array(SliceSchema),
+  nonProductionFiles: z.array(z.string().min(1)),
+  crossSliceNotes: z.array(z.string().min(1)),
+});
+
+// What dedupe returns. The verifier sets priority, so a candidate has none.
+export const CandidateGroupSchema = z.object({
+  id: z.string().min(1),
+  summary: z.string().min(1),
+  cause: z.string().min(1).optional(),
+  sourceFindingIds: z.array(z.string().min(1)).min(1),
+  decision: z.string().min(1),
+  evidence: z.array(z.string().min(1)).min(1),
+  consequence: z.string().min(1),
+  tradeoff: z.string().min(1),
+  remedies: z.array(z.string().min(1)),
+  contradictions: z.array(z.string().min(1)),
+});
+
+export const DedupeOutputSchema = z.object({
+  groups: z.array(CandidateGroupSchema),
+});
+
+export const DropReasonSchema = z.enum(["disproven", "intentional", "rare_or_guarded", "low_impact_nit", "speculative"]);
+
+// The optional text fields replace the candidate's own when the verifier narrows it to what it confirmed.
+// The prompt asks for dropReason on a drop and priority on a keep, but the schema does not require them. The JSON Schema
+// the model sees cannot express that rule, so a check here would only fail the whole batch after the session ends.
+// applyVerdicts defaults a missing priority instead.
+export const VerifierItemSchema = z
+  .object({
+    candidateId: z.string().min(1),
+    verdict: z.enum(["keep", "drop"]),
+    dropReason: DropReasonSchema.optional(),
+    verificationNote: z.string().min(1),
+    priority: PrioritySchema.optional(),
+    summary: z.string().min(1).optional(),
+    decision: z.string().min(1).optional(),
+    cause: z.string().min(1).optional(),
+    evidence: z.array(z.string().min(1)).min(1).optional(),
+    consequence: z.string().min(1).optional(),
+    tradeoff: z.string().min(1).optional(),
+    remedies: z.array(z.string().min(1)).optional(),
+  });
+
+export const VerifierOutputSchema = z.object({
+  verdicts: z.array(VerifierItemSchema),
 });
 
 export type LineRange = z.infer<typeof LineRangeSchema>;
 export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
 export type Priority = z.infer<typeof PrioritySchema>;
-// The pull request an intent brief's description came from.
+// The pull request the author's description came from.
 export type PullRequestRef = { number: number; url: string; headCommit: string };
-// Set by Clueless: userSupplied when the author described the change, pullRequest when that description is the PR's,
-// reusedFromRun when the brief was copied from an earlier run's intent session.
-// reach is missing only when the intent session failed and the brief is the author's description as is.
-export type IntentBrief = Omit<z.infer<typeof IntentBriefSchema>, "reach"> & {
-  reach?: z.infer<typeof IntentBriefSchema>["reach"];
-  userSupplied: boolean;
-  pullRequest?: PullRequestRef;
-  reusedFromRun?: string;
-};
 export type Finding = z.infer<typeof FindingSchema>;
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
 export type Level = z.infer<typeof LevelSchema>;
-// Clueless derives a group's level from its source findings, so Compile does not write it.
+// Clueless derives a group's level from its source findings, so no session writes it.
 export type CompiledGroup = z.infer<typeof CompiledGroupSchema> & { level: Level };
-export type CompiledFindings = { groups: CompiledGroup[] };
 export type SynthesisItem = z.infer<typeof SynthesisItemSchema>;
+export type Slice = z.infer<typeof SliceSchema>;
+export type ReviewPlanModel = z.infer<typeof ReviewPlanModelSchema>;
+// Set by Clueless: userSupplied when the author described the change, pullRequest when that description is the PR's,
+// reusedFromRun when the plan was copied from an earlier run's plan session.
+export type ReviewPlan = ReviewPlanModel & { userSupplied: boolean; pullRequest?: PullRequestRef; reusedFromRun?: string };
+export type DedupeOutput = z.infer<typeof DedupeOutputSchema>;
+// Clueless derives a candidate's level from its source findings.
+export type CandidateGroup = z.infer<typeof CandidateGroupSchema> & { level: Level };
+export type DropReason = z.infer<typeof DropReasonSchema>;
+export type VerifierItem = z.infer<typeof VerifierItemSchema>;
+export type VerifierOutput = z.infer<typeof VerifierOutputSchema>;
+// shown is false when the verifier dropped the group or the report filters its priority out.
+// unverified: no verifier judged the group, because its session failed or returned no verdict for it. It is shown, since
+// nothing disproved it.
+export type VerifiedGroup = CompiledGroup & {
+  verdict: "keep" | "drop" | "unverified";
+  dropReason?: DropReason;
+  verificationNote: string;
+  shown: boolean;
+};
+
+// Sort keys. A lower number sorts first.
+export const PRIORITY_ORDER: Record<Priority, number> = { high: 0, medium: 1, low: 2 };
+export const LEVEL_ORDER: Record<Level, number> = { problem: 0, approach: 1, code: 2 };
+
+// A group takes the highest level among its sources.
+export function highestLevel(sources: readonly Finding[]): Level {
+  return sources.reduce<Level>((best, finding) => (LEVEL_ORDER[finding.level] < LEVEL_ORDER[best] ? finding.level : best), "code");
+}

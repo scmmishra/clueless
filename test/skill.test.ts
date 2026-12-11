@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { GhRunner } from "../src/gh.ts";
 import {
+  AGENTS,
   agentSkillStates,
   blobSha,
   deleteSkill,
@@ -43,6 +44,13 @@ describe("published skill", () => {
     };
     expect(await fetchSkill(gh)).toEqual({ text: "# Skill\n", sha: "abc" });
     expect(call[1]).toBe("repos/scmmishra/clueless/contents/skills/clueless/SKILL.md?ref=main");
+  });
+});
+
+describe("agents", () => {
+  test("Antigravity reads skills from ~/.gemini/antigravity/skills", () => {
+    const antigravity = AGENTS.find((agent) => agent.id === "antigravity");
+    expect(antigravity && skillPath(antigravity)).toBe(join(homedir(), ".gemini", "antigravity", "skills", "clueless", "SKILL.md"));
   });
 });
 

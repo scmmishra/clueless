@@ -6,12 +6,13 @@ import { runGh, type GhRunner } from "./gh.ts";
 import { RELEASE_REPO } from "./release.ts";
 
 // The coding agents that can load the skill. Each reads skills from <home>/skills, and creates its home on first run.
-export type AgentId = "claude" | "codex";
+export type AgentId = "claude" | "codex" | "antigravity";
 export type SkillAgent = { id: AgentId; name: string; home: string };
 
 export const AGENTS: readonly SkillAgent[] = [
   { id: "claude", name: "Claude Code", home: join(homedir(), ".claude") },
   { id: "codex", name: "Codex", home: join(homedir(), ".codex") },
+  { id: "antigravity", name: "Antigravity", home: join(homedir(), ".gemini", "antigravity") },
 ];
 
 // The skill is read from main, not carried in the binary, so a fix to it reaches users without a release.

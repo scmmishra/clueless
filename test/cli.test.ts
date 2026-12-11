@@ -30,24 +30,18 @@ describe("clueless review arguments", () => {
     expect(await parseReview([])).toEqual({ currentBranch: "HEAD", baseBranch: undefined, debug: false });
   });
 
-  test("selects the reviewers named in --only, in panel order", async () => {
-    const options = await parseReview(["--only", "contracts, reuse"]);
-    expect(options?.only?.map((reviewer) => reviewer.id)).toEqual(["reuse", "contracts"]);
+  test("selects the lenses named in --only, in panel order", async () => {
+    const options = await parseReview(["--only", "structure, correctness"]);
+    expect(options?.only?.map((lens) => lens.id)).toEqual(["correctness", "structure"]);
   });
 
-  test("selects whole layers in --only, mixed with reviewer ids", async () => {
-    const options = await parseReview(["--only", "generalists,efficiency"]);
-    expect(options?.only?.map((reviewer) => reviewer.id)).toEqual(["codebase-health", "defects", "design", "efficiency"]);
-    expect((await parseReview(["--only", "approach"]))?.only?.map((reviewer) => reviewer.id)).toEqual([
-      "alternatives",
-      "failure-modes",
-    ]);
+  test("rejects an unknown lens in --only", async () => {
+    await expect(parseReviewStrictly(["--only", "contract"])).rejects.toThrow("Unknown lens contract");
   });
 
-  test("rejects an unknown reviewer in --only", async () => {
-    await expect(parseReviewStrictly(["--only", "contract"])).rejects.toThrow(
-      "Unknown reviewer or layer contract",
-    );
+  test("includes low-priority findings only with --include-low", async () => {
+    expect((await parseReview(["--include-low"]))?.includeLow).toBe(true);
+    expect((await parseReview([]))?.includeLow).toBeUndefined();
   });
 
   test("resolves --output against the working directory", async () => {
@@ -131,10 +125,11 @@ describe("clueless review arguments", () => {
     await expect(parseReviewStrictly(["feature", "--pr", "12"])).rejects.toThrow("Pass either --pr or branches, not both.");
   });
 
-  test("accepts --concurrency from 1 to the number of reviewers", async () => {
-    expect((await parseReview(["--concurrency", "13"]))?.concurrency).toBe(13);
-    await expect(parseReviewStrictly(["--concurrency", "0"])).rejects.toThrow("Give a whole number from 1 to 13.");
-    await expect(parseReviewStrictly(["--concurrency", "14"])).rejects.toThrow("Give a whole number from 1 to 13.");
+  test("accepts any whole --concurrency of 1 or more", async () => {
+    expect((await parseReview(["--concurrency", "1"]))?.concurrency).toBe(1);
+    expect((await parseReview(["--concurrency", "40"]))?.concurrency).toBe(40);
+    await expect(parseReviewStrictly(["--concurrency", "0"])).rejects.toThrow("Give a whole number of 1 or more.");
+    await expect(parseReviewStrictly(["--concurrency", "2.5"])).rejects.toThrow("Give a whole number of 1 or more.");
   });
 
   test("keeps session transcripts only with --keep-sessions", async () => {

@@ -1,7 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { buildLocationIndex, validItems } from "../src/pipeline/synthesis.ts";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import * as agent from "../src/agent.ts";
+import type { PreparedReview } from "../src/pipeline/prepare.ts";
+import { buildLocationIndex, SYNTHESIS_SESSION, synthesize, validItems } from "../src/pipeline/synthesis.ts";
 import { loadSynthesisPrompt } from "../src/prompts.ts";
-import type { CompiledGroup, Finding, SynthesisItem } from "../src/schema.ts";
+import type { CompiledGroup, Finding, ReviewPlan, SynthesisItem } from "../src/schema.ts";
 
 function finding(id: string, file: string): Finding {
   return {
@@ -78,5 +80,48 @@ describe("synthesis", () => {
 
   test("the synthesis prompt is bundled", () => {
     expect(loadSynthesisPrompt()).toContain("# Synthesis");
+  });
+});
+
+describe("synthesize", () => {
+  let spy: ReturnType<typeof spyOn<typeof agent, "runSession">> | undefined;
+  afterEach(() => spy?.mockRestore());
+
+  const prepared = { snapshot: { dir: "/snapshot" } } as unknown as PreparedReview;
+  const findings = [finding("a", "app/run.rb"), finding("b", "app/run.rb"), finding("c", "app/job.rb")];
+  const groups = [group("G1", ["a"]), group("G2", ["b"]), group("G3", ["c"])];
+
+  function captureSessions() {
+    const calls: agent.SessionInput<never>[] = [];
+    spy = spyOn(agent, "runSession").mockImplementation((async (input: agent.SessionInput<never>) => {
+      calls.push(input);
+      return { output: { items: [item("cause", [1, 2])] }, costUsd: 0, durationMs: 0 };
+    }) as unknown as typeof agent.runSession);
+    return calls;
+  }
+
+  test("describes the plan, its constraints and a fixed turn budget", async () => {
+    const calls = captureSessions();
+    const plan = {
+      outcome: "Jobs retry after a timeout.",
+      requirements: [],
+      authorDesign: [],
+      constraints: ["Retries stay under five."],
+      slices: [],
+      nonProductionFiles: [],
+      crossSliceNotes: [],
+      userSupplied: false,
+    } satisfies ReviewPlan;
+
+    const result = await synthesize({ prepared, plan, groups, findings });
+
+    expect(calls).toHaveLength(1);
+    const call = calls[0]!;
+    expect(call.name).toBe(SYNTHESIS_SESSION);
+    expect(call.prompt).toContain("Review plan, inferred from the branch.");
+    expect(call.prompt).toContain("Retries stay under five.");
+    expect(call.prompt).not.toContain("intent brief");
+    expect(call.limits).toEqual({ maxTurns: 25, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 });
+    expect(result).toEqual({ items: [item("cause", [1, 2])] });
   });
 });

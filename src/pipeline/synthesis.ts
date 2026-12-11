@@ -1,18 +1,11 @@
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { loadSynthesisPrompt, loadWritingRules } from "../prompts.ts";
-import { SynthesisOutputSchema, type CompiledGroup, type Finding, type IntentBrief, type SynthesisItem } from "../schema.ts";
-
-type Reach = NonNullable<IntentBrief["reach"]>["level"];
-import { describeIntent } from "./context.ts";
+import { SynthesisOutputSchema, type CompiledGroup, type Finding, type ReviewPlan, type SynthesisItem } from "../schema.ts";
+import { describePlan } from "./context.ts";
 import type { PreparedReview } from "./prepare.ts";
 
 export const SYNTHESIS_SESSION = "synthesis";
-// Following the code outward from the hotspots needs more turns on a larger change.
-const SYNTHESIS_TURNS: Record<Reach, number> = { fix: 12, extension: 20, system: 30 };
-
-function synthesisLimits(reach: Reach | undefined): SessionLimits {
-  return { maxTurns: SYNTHESIS_TURNS[reach ?? "extension"], maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
-}
+const SYNTHESIS_LIMITS: SessionLimits = { maxTurns: 25, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
 // With fewer groups there is nothing to connect.
 export const MIN_SYNTHESIS_GROUPS = 3;
 const MAX_ITEMS = 3;
@@ -25,7 +18,7 @@ export type SynthesisResult = {
 
 export type SynthesisInput = {
   prepared: PreparedReview;
-  intent?: IntentBrief;
+  plan: ReviewPlan;
   // In report order. Group n in the prompt is groups[n - 1].
   groups: readonly CompiledGroup[];
   findings: readonly Finding[];
@@ -93,7 +86,7 @@ export async function synthesize(input: SynthesisInput): Promise<SynthesisResult
       name: SYNTHESIS_SESSION,
       systemPrompt: `${loadSynthesisPrompt().trimEnd()}\n\n${loadWritingRules()}`,
       prompt: [
-        describeIntent(input.intent),
+        describePlan(input.plan),
         "",
         buildLocationIndex(groups, findings),
         "",
@@ -102,7 +95,7 @@ export async function synthesize(input: SynthesisInput): Promise<SynthesisResult
       ].join("\n"),
       schema: SynthesisOutputSchema,
       effort: "medium",
-      limits: synthesisLimits(input.intent?.reach?.level),
+      limits: SYNTHESIS_LIMITS,
       profile: input.profile,
       readableDir: input.prepared.snapshot.dir,
     });

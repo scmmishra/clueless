@@ -30,7 +30,7 @@ export type FeedbackRun = {
 
 // The pull request URL names the repository exactly. Without one, the origin remote does.
 export async function feedbackRun(source: FeedbackSource): Promise<FeedbackRun> {
-  const pullRequest = source.intent?.pullRequest;
+  const { pullRequest } = source;
   return {
     name: source.name,
     repo: (pullRequest && repoFromUrl(pullRequest.url)) ?? (await repoFromOrigin(source.repoPath)),
@@ -42,7 +42,7 @@ export async function feedbackRun(source: FeedbackSource): Promise<FeedbackRun> 
     clueless: source.cluelessVersion,
     ...(source.model ? { model: source.model } : {}),
     ...(source.effort ? { effort: source.effort } : {}),
-    ...(source.intent?.reach ? { reach: source.intent.reach.level } : {}),
+    ...(source.reach ? { reach: source.reach } : {}),
     ...(source.report ? { report: source.report } : {}),
     findings: source.findings,
   };
