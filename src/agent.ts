@@ -58,6 +58,11 @@ export type SessionProfile = {
 
 export const DEFAULT_PROFILE: SessionProfile = { model: OPUS_MODEL };
 
+export type FollowUpContext = {
+  // Snapshot-relative paths passed to Read inside readableDir so far.
+  openedFiles: ReadonlySet<string>;
+};
+
 export type SessionInput<T extends z.ZodType> = {
   name: string;
   systemPrompt: string;
@@ -74,10 +79,15 @@ export type SessionInput<T extends z.ZodType> = {
   extraTools?: { servers: Record<string, McpServerConfig>; names: readonly string[] };
   // Called once, when the model's first reply arrives. By then the API has cached the request's prompt.
   onFirstReply?: () => void;
+  // Optional follow-up turn in the same live cached session after the first turn finishes.
+  // Return a prompt string to send a second turn, or undefined to end the session.
+  followUp?: (output: NoInfer<z.infer<T>>, context: FollowUpContext) => string | undefined;
 };
 
 export type SessionResult<T> = {
   output: T;
+  // Present when followUp triggered a second turn and that turn returned valid structured output.
+  followUpOutput?: T;
   costUsd: number;
   durationMs: number;
 };
@@ -89,7 +99,43 @@ export function isInsideDir(dir: string, path: string): boolean {
   return offset === "" || (!offset.startsWith("..") && !isAbsolute(offset));
 }
 
-function readOnlyPermissions(dir: string, alsoReadable: readonly string[], extraTools: readonly string[]): CanUseTool {
+export function recordOpenedFile(readableDir: string, filePath: string, opened: Set<string>): void {
+  const resolved = isAbsolute(filePath) ? filePath : resolve(readableDir, filePath);
+  if (!isInsideDir(readableDir, resolved)) return;
+  const rel = relative(readableDir, resolved).replaceAll("\\", "/");
+  if (rel && rel !== ".") opened.add(rel);
+}
+
+// Reads file_path inputs from assistant Read tool_use blocks, since Read inside cwd may be auto-allowed without calling canUseTool.
+export function extractReadPaths(content: unknown): string[] {
+  if (!Array.isArray(content)) return [];
+  const paths: string[] = [];
+  for (const block of content) {
+    if (
+      block &&
+      typeof block === "object" &&
+      "type" in block &&
+      block.type === "tool_use" &&
+      "name" in block &&
+      block.name === "Read" &&
+      "input" in block &&
+      block.input &&
+      typeof block.input === "object" &&
+      "file_path" in block.input &&
+      typeof block.input.file_path === "string"
+    ) {
+      paths.push(block.input.file_path);
+    }
+  }
+  return paths;
+}
+
+function readOnlyPermissions(
+  dir: string,
+  alsoReadable: readonly string[],
+  extraTools: readonly string[],
+  openedFiles?: Set<string>,
+): CanUseTool {
   const dirs = [dir, ...alsoReadable];
   return async (toolName, input) => {
     // Extra tools check their own input.
@@ -104,7 +150,32 @@ function readOnlyPermissions(dir: string, alsoReadable: readonly string[], extra
         return { behavior: "deny", message: "Only the review snapshot and the sources listed in the prompt can be read." };
       }
     }
+    if (toolName === "Read" && openedFiles && typeof input.file_path === "string") {
+      recordOpenedFile(dir, input.file_path, openedFiles);
+    }
     return { behavior: "allow", updatedInput: input };
+  };
+}
+
+// Feeds the first prompt, then waits for the caller to either send a second cached turn or close stdin.
+export function twoTurnPrompt(
+  firstPrompt: string,
+  nextPrompt: Promise<string | undefined>,
+  signal: AbortSignal,
+): AsyncIterable<SDKUserMessage> {
+  const userMessage = (content: string): SDKUserMessage => ({
+    type: "user",
+    message: { role: "user", content },
+    parent_tool_use_id: null,
+  });
+  return {
+    async *[Symbol.asyncIterator]() {
+      if (signal.aborted) return;
+      yield userMessage(firstPrompt);
+      const second = await nextPrompt;
+      if (!second || signal.aborted) return;
+      yield userMessage(second);
+    },
   };
 }
 
@@ -126,19 +197,37 @@ function sessionEffort(input: SessionInput<z.ZodType>): EffortLevel | undefined 
   return override ?? input.effort;
 }
 
-export async function runSession<T extends z.ZodType>(input: SessionInput<T>): Promise<SessionResult<z.infer<T>>> {
+export async function runSession<T extends z.ZodType>(
+  input: SessionInput<T>,
+  queryFn: typeof query = query,
+): Promise<SessionResult<z.infer<T>>> {
   const profile = input.profile ?? DEFAULT_PROFILE;
   const effort = sessionEffort(input);
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), input.limits.timeoutMs);
   const tools = input.readableDir ? READ_ONLY_TOOLS : [];
   const startedAt = Date.now();
-  let result: SDKResultMessage | undefined;
+  const openedFiles = new Set<string>();
+  const followUpGate = input.followUp ? Promise.withResolvers<string | undefined>() : undefined;
+  let nextPromptResolved = false;
+  const finishFollowUp = (prompt: string | undefined) => {
+    if (!followUpGate || nextPromptResolved) return;
+    nextPromptResolved = true;
+    followUpGate.resolve(prompt);
+  };
+  abortController.signal.addEventListener("abort", () => finishFollowUp(undefined), { once: true });
+
+  let firstResult: SDKResultMessage | undefined;
+  let lastResult: SDKResultMessage | undefined;
+  let firstOutput: z.infer<T> | undefined;
+  let followUpOutput: z.infer<T> | undefined;
+  let totalTurns = 0;
+  let totalDurationMs = 0;
   let error: string | undefined;
 
   try {
-    const session = query({
-      prompt: input.prompt,
+    const session = queryFn({
+      prompt: followUpGate ? twoTurnPrompt(input.prompt, followUpGate.promise, abortController.signal) : input.prompt,
       options: {
         model: profile.model,
         effort,
@@ -148,7 +237,7 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
         additionalDirectories: input.readableDir && input.alsoReadable ? [...input.alsoReadable] : undefined,
         tools,
         canUseTool: input.readableDir
-          ? readOnlyPermissions(input.readableDir, input.alsoReadable ?? [], input.extraTools?.names ?? [])
+          ? readOnlyPermissions(input.readableDir, input.alsoReadable ?? [], input.extraTools?.names ?? [], openedFiles)
           : undefined,
         permissionMode: "default",
         settingSources: [],
@@ -164,31 +253,84 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
 
     let replied = false;
     for await (const message of session) {
-      if (message.type === "assistant" && !replied) {
-        replied = true;
-        input.onFirstReply?.();
+      if (message.type === "assistant") {
+        if (!replied) {
+          replied = true;
+          input.onFirstReply?.();
+        }
+        if (input.readableDir) {
+          for (const path of extractReadPaths(message.message.content)) {
+            recordOpenedFile(input.readableDir, path, openedFiles);
+          }
+        }
       }
-      if (message.type === "result") result = message;
+      if (message.type === "result") {
+        lastResult = message;
+        totalTurns += message.num_turns;
+        totalDurationMs += message.duration_ms;
+        if (!firstResult) {
+          firstResult = message;
+          if (input.followUp) {
+            if (message.subtype === "success" && !message.is_error) {
+              const parsed = input.schema.safeParse(message.structured_output);
+              if (parsed.success) {
+                firstOutput = parsed.data;
+                finishFollowUp(input.followUp(firstOutput, { openedFiles }));
+              } else {
+                finishFollowUp(undefined);
+              }
+            } else {
+              finishFollowUp(undefined);
+            }
+          }
+        } else if (message.subtype === "success" && !message.is_error) {
+          const parsed = input.schema.safeParse(message.structured_output);
+          if (parsed.success) followUpOutput = parsed.data;
+        }
+      }
+    }
+
+    // If the first pass already returned valid output, a timeout or failure during the optional follow-up keeps pass 1.
+    if (firstOutput !== undefined && lastResult) {
+      return {
+        output: firstOutput,
+        ...(followUpOutput !== undefined ? { followUpOutput } : {}),
+        costUsd: lastResult.total_cost_usd,
+        durationMs: totalDurationMs,
+      };
     }
 
     if (abortController.signal.aborted) {
       throw new Error(`timed out after ${Math.round(input.limits.timeoutMs / 1000)}s`);
     }
-    if (!result) throw new Error("the session ended without a result");
-    if (result.subtype !== "success" || result.is_error) throw new Error(resultError(result));
+    if (!firstResult) throw new Error("the session ended without a result");
+    if (firstResult.subtype !== "success" || firstResult.is_error) throw new Error(resultError(firstResult));
 
-    const parsed = input.schema.safeParse(result.structured_output);
+    const parsed = input.schema.safeParse(firstResult.structured_output);
     if (!parsed.success) {
       throw new Error(`output did not match the contract: ${z.prettifyError(parsed.error)}`);
     }
-    return { output: parsed.data, costUsd: result.total_cost_usd, durationMs: result.duration_ms };
+    return {
+      output: parsed.data,
+      costUsd: (lastResult ?? firstResult).total_cost_usd,
+      durationMs: totalDurationMs,
+    };
   } catch (caught) {
+    if (firstOutput !== undefined && lastResult) {
+      return {
+        output: firstOutput,
+        ...(followUpOutput !== undefined ? { followUpOutput } : {}),
+        costUsd: lastResult.total_cost_usd,
+        durationMs: totalDurationMs,
+      };
+    }
     const failure = abortController.signal.aborted
       ? new Error(`timed out after ${Math.round(input.limits.timeoutMs / 1000)}s`)
       : caught;
     error = failure instanceof Error ? failure.message : String(failure);
     throw failure;
   } finally {
+    finishFollowUp(undefined);
     clearTimeout(timeout);
     profile.onSessionEnd?.({
       name: input.name,
@@ -197,8 +339,8 @@ export async function runSession<T extends z.ZodType>(input: SessionInput<T>): P
       systemPrompt: input.systemPrompt,
       prompt: input.prompt,
       durationMs: Date.now() - startedAt,
-      sessionId: result?.session_id,
-      usage: result && { turns: result.num_turns, costUsd: result.total_cost_usd, modelUsage: result.modelUsage },
+      sessionId: lastResult?.session_id,
+      usage: lastResult && { turns: totalTurns, costUsd: lastResult.total_cost_usd, modelUsage: lastResult.modelUsage },
       error,
     });
   }

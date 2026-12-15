@@ -2,8 +2,8 @@ import { join } from "node:path";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { loadBasePrompt, loadOutputContract, loadReviewerPrompt, loadWritingRules, type ReviewerLens } from "../prompts.ts";
-import { ReviewerOutputSchema, type Finding, type ReviewPlan, type Slice } from "../schema.ts";
-import { describeChange, describePlan } from "./context.ts";
+import { ReviewerOutputSchema, type Finding, type ReviewerFinding, type ReviewPlan, type Slice } from "../schema.ts";
+import { describeChange, describePlan, MAX_INLINE_DIFF_CHARS } from "./context.ts";
 import { checkLocation } from "./locations.ts";
 import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
 import { describeSources, GIT_TOOLS, gitHistoryServer } from "./sources.ts";
@@ -22,6 +22,7 @@ export const LENSES: readonly Lens[] = [
 
 export const LENS_EFFORT: EffortLevel = "medium";
 export const DEFAULT_LENS_CONCURRENCY = 10;
+export const SECOND_LOOK_CHANGED_LINES = 30;
 const LENS_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
 
 const SINGLE_SLICE_GROUP = "Slice";
@@ -133,17 +134,104 @@ export type RunLensesOptions = {
   runTask?: (task: ReviewTask, session: LensSession) => Promise<LensResult>;
 };
 
+// Counts added and removed lines per destination path in a unified diff.
+export function countChangedLinesByFile(diff: string): Map<string, number> {
+  const counts = new Map<string, number>();
+  let currentFile: string | undefined;
+  let inHunk = false;
+  for (const line of diff.split("\n")) {
+    if (line.startsWith("diff --git ")) {
+      currentFile = undefined;
+      inHunk = false;
+      continue;
+    }
+    if (!inHunk && line.startsWith("+++ ")) {
+      const raw = line.slice(4);
+      if (raw === "/dev/null") {
+        currentFile = undefined;
+      } else {
+        const unquoted = raw.startsWith('"') && raw.endsWith('"') ? raw.slice(1, -1) : raw;
+        currentFile = unquoted.startsWith("b/") ? unquoted.slice(2) : unquoted;
+      }
+      continue;
+    }
+    if (line.startsWith("@@ ")) {
+      inHunk = true;
+      continue;
+    }
+    if (inHunk && currentFile !== undefined && (line.startsWith("+") || line.startsWith("-"))) {
+      counts.set(currentFile, (counts.get(currentFile) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+// Triggers one cached second look on slice lenses when owned files went unopened and the change warrants reading them.
+export function buildSecondLookPrompt(params: {
+  task: ReviewTask;
+  findingsCount: number;
+  openedFiles: ReadonlySet<string>;
+  deletedFiles: ReadonlySet<string>;
+  changedLines: ReadonlyMap<string, number>;
+  diffInlined: boolean;
+}): string | undefined {
+  const { task, findingsCount, openedFiles, deletedFiles, changedLines, diffInlined } = params;
+  if (!task.slice) return undefined;
+  const owned = task.slice.files.filter((file) => !deletedFiles.has(file));
+  if (owned.length === 0) return undefined;
+  const unopened = owned.filter((file) => !openedFiles.has(file));
+  if (unopened.length === 0) return undefined;
+
+  const openedAnyOwned = unopened.length < owned.length;
+  const largeUnopened = unopened.filter((file) => (changedLines.get(file) ?? 0) >= SECOND_LOOK_CHANGED_LINES);
+  const needsAllUnopened = !diffInlined || (findingsCount === 0 && !openedAnyOwned);
+  if (!needsAllUnopened && largeUnopened.length === 0) return undefined;
+
+  const filesToInspect = needsAllUnopened ? unopened : largeUnopened;
+  return [
+    "Before finishing, take a second look at the owned files you did not open with Read:",
+    ...filesToInspect.map((file) => `- ${file}`),
+    "",
+    "Read each of these files in full, along with any callers or helpers they touch, to make sure you did not miss a bug, broken contract, or edge case.",
+    "Return only additional findings you uncover now. Your findings from the first pass are already kept. Return an empty list if nothing new turns up.",
+  ].join("\n");
+}
+
+function mergePassFindings(first: readonly ReviewerFinding[], second: readonly ReviewerFinding[]): ReviewerFinding[] {
+  if (second.length === 0) return [...first];
+  const key = (finding: ReviewerFinding) =>
+    `${finding.file}:${finding.lines.start}-${finding.lines.end}:${finding.challengedDecision}`;
+  const seen = new Set(first.map(key));
+  return [...first, ...second.filter((finding) => !seen.has(key(finding)))];
+}
+
 function taskRef(task: ReviewTask) {
   return { taskId: task.id, reviewerId: task.lens.id, ...(task.slice ? { sliceId: task.slice.id } : {}) };
 }
 
-function lensTaskRunner(prepared: PreparedReview) {
+function lensTaskRunner(prepared: PreparedReview, diff: string) {
+  const diffInlined = diff.length <= MAX_INLINE_DIFF_CHARS;
+  const changedLines = countChangedLinesByFile(diff);
+  const deletedFiles = new Set(
+    prepared.changedFiles.filter((file) => file.status === "deleted").map((file) => file.path),
+  );
   return async (task: ReviewTask, session: LensSession): Promise<LensResult> => {
-    const { output } = await runSession({
+    const { output, followUpOutput } = await runSession({
       name: task.id,
       systemPrompt: session.sharedPrompt,
       prompt: lensRequest(task),
       onFirstReply: session.onFirstReply,
+      followUp: task.slice
+        ? (firstOutput, { openedFiles }) =>
+            buildSecondLookPrompt({
+              task,
+              findingsCount: firstOutput.findings.length,
+              openedFiles,
+              deletedFiles,
+              changedLines,
+              diffInlined,
+            })
+        : undefined,
       schema: ReviewerOutputSchema,
       effort: LENS_EFFORT,
       limits: LENS_LIMITS,
@@ -152,9 +240,10 @@ function lensTaskRunner(prepared: PreparedReview) {
       alsoReadable: [prepared.baseSnapshot.dir, ...prepared.dependencyDirs],
       extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS },
     });
+    const combined = mergePassFindings(output.findings, followUpOutput?.findings ?? []);
     // Task ids are unique in a run, so finding ids are too, even when two slices run the same lens.
     const findings = await Promise.all(
-      output.findings.map(async (reviewerFinding, index) => {
+      combined.map(async (reviewerFinding, index) => {
         const finding: Finding = { ...reviewerFinding, id: `${task.id}-${index + 1}`, reviewerId: task.lens.id };
         const locationNote = await checkLocation(prepared.snapshot.dir, finding);
         return locationNote ? { ...finding, locationNote } : finding;
@@ -195,7 +284,7 @@ export async function runLenses(
   const diff = await Bun.file(join(prepared.snapshot.dir, DIFF_PATH)).text();
   const sharedPrompt = sharedV2ReviewPrompt(prepared, plan, diff);
   const tasks = buildReviewTasks(plan, { lenses: options.lenses, sliceDiffs: options.sliceDiffs });
-  const runTask = options.runTask ?? lensTaskRunner(prepared);
+  const runTask = options.runTask ?? lensTaskRunner(prepared, diff);
   const [first] = tasks;
   const { promise: cached, resolve: markCached } = Promise.withResolvers<void>();
   const results = await mapWithConcurrency(tasks, options.concurrency ?? DEFAULT_LENS_CONCURRENCY, async (task) => {

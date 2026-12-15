@@ -6,13 +6,16 @@ import * as agent from "../src/agent.ts";
 import { MAX_INLINE_DIFF_CHARS } from "../src/pipeline/context.ts";
 import {
   buildReviewTasks,
+  buildSecondLookPrompt,
   collectLensFindings,
+  countChangedLinesByFile,
   DEFAULT_LENS_CONCURRENCY,
   FINDER_STANCE,
   LENS_EFFORT,
   LENSES,
   lensRequest,
   runLenses,
+  SECOND_LOOK_CHANGED_LINES,
   selectLenses,
   sharedV2ReviewPrompt,
   type LensResult,
@@ -354,5 +357,164 @@ describe("runLenses", () => {
     const { results } = await runLenses(prepared, plan([]), { runTask: fakeRunner(events) });
     expect(results).toEqual([]);
     expect(events).toEqual([]);
+  });
+
+  test("wires followUp on slice tasks only and merges pass 1 and pass 2 findings", async () => {
+    const followUpPresence = new Map<string, boolean>();
+    spy = spyOn(agent, "runSession").mockImplementation((async (input: agent.SessionInput<never>) => {
+      followUpPresence.set(input.name, typeof input.followUp === "function");
+      input.onFirstReply?.();
+      const first = reviewerFinding({ challengedDecision: "First pass issue." });
+      const second = reviewerFinding({ file: "app.ts", lines: { start: 2, end: 3 }, challengedDecision: "Second look issue." });
+      return {
+        output: { findings: [first] },
+        ...(input.name === "slice:billing:correctness" ? { followUpOutput: { findings: [first, second] } } : {}),
+        costUsd: 0,
+        durationMs: 0,
+      };
+    }) as unknown as typeof agent.runSession);
+
+    const { results } = await runLenses(prepared, twoSlices);
+    expect(followUpPresence.get("slice:billing:correctness")).toBe(true);
+    expect(followUpPresence.get("slice:api:contracts")).toBe(true);
+    expect(followUpPresence.get("structure")).toBe(false);
+
+    const billingCorrectness = results.find((r) => r.taskId === "slice:billing:correctness");
+    expect(billingCorrectness?.status).toBe("completed");
+    if (billingCorrectness?.status === "completed") {
+      // Exact duplicate from pass 2 is dropped, while new finding is merged with a unique id.
+      expect(billingCorrectness.findings.map((f) => [f.id, f.challengedDecision])).toEqual([
+        ["slice:billing:correctness-1", "First pass issue."],
+        ["slice:billing:correctness-2", "Second look issue."],
+      ]);
+    }
+  });
+});
+
+describe("countChangedLinesByFile", () => {
+  test("counts added and removed lines per file and ignores deleted files and headers", () => {
+    const diff = [
+      "diff --git a/src/a.ts b/src/a.ts",
+      "index 111..222 100644",
+      "--- a/src/a.ts",
+      "+++ b/src/a.ts",
+      "@@ -1,3 +1,4 @@",
+      " unchanged",
+      "-old line",
+      "+new line 1",
+      "+++counter",
+      "\\ No newline at end of file",
+      "diff --git a/src/removed.ts b/src/removed.ts",
+      "--- a/src/removed.ts",
+      "+++ /dev/null",
+      "@@ -1,2 +0,0 @@",
+      "-gone 1",
+      "-gone 2",
+      'diff --git "a/src/with space.ts" "b/src/with space.ts"',
+      '--- "a/src/with space.ts"',
+      '+++ "b/src/with space.ts"',
+      "@@ -0,0 +1,2 @@",
+      "+line 1",
+      "+line 2",
+    ].join("\n");
+    const counts = countChangedLinesByFile(diff);
+    expect(counts.get("src/a.ts")).toBe(3);
+    expect(counts.get("src/removed.ts")).toBeUndefined();
+    expect(counts.get("src/with space.ts")).toBe(2);
+  });
+});
+
+describe("buildSecondLookPrompt", () => {
+  const [sliceTask, , branchTask] = buildReviewTasks(plan([slice("all", ["small.ts", "big.ts", "gone.ts"])]));
+  const deletedFiles = new Set(["gone.ts"]);
+  const changedLines = new Map([
+    ["small.ts", 5],
+    ["big.ts", SECOND_LOOK_CHANGED_LINES],
+  ]);
+
+  test("skips branch tasks and slices whose readable owned files were all opened", () => {
+    expect(
+      buildSecondLookPrompt({
+        task: branchTask!,
+        findingsCount: 0,
+        openedFiles: new Set(),
+        deletedFiles,
+        changedLines,
+        diffInlined: false,
+      }),
+    ).toBeUndefined();
+
+    expect(
+      buildSecondLookPrompt({
+        task: sliceTask!,
+        findingsCount: 0,
+        openedFiles: new Set(["small.ts", "big.ts"]),
+        deletedFiles,
+        changedLines,
+        diffInlined: false,
+      }),
+    ).toBeUndefined();
+  });
+
+  test("triggers on large unopened owned files and lists only the large unopened files when diff is inlined", () => {
+    const prompt = buildSecondLookPrompt({
+      task: sliceTask!,
+      findingsCount: 1,
+      openedFiles: new Set(),
+      deletedFiles,
+      changedLines,
+      diffInlined: true,
+    });
+    expect(prompt).toContain("- big.ts");
+    expect(prompt).not.toContain("- small.ts");
+    expect(prompt).not.toContain("- gone.ts");
+  });
+
+  test("skips when diff is inlined, no large file was missed, and either findings exist or an owned file was read", () => {
+    expect(
+      buildSecondLookPrompt({
+        task: sliceTask!,
+        findingsCount: 1,
+        openedFiles: new Set(["big.ts"]),
+        deletedFiles,
+        changedLines,
+        diffInlined: true,
+      }),
+    ).toBeUndefined();
+
+    expect(
+      buildSecondLookPrompt({
+        task: sliceTask!,
+        findingsCount: 0,
+        openedFiles: new Set(["big.ts"]),
+        deletedFiles,
+        changedLines,
+        diffInlined: true,
+      }),
+    ).toBeUndefined();
+  });
+
+  test("triggers for all unopened owned files when diff was not inlined or 0 findings with 0 owned files read", () => {
+    const zeroReadPrompt = buildSecondLookPrompt({
+      task: sliceTask!,
+      findingsCount: 0,
+      openedFiles: new Set(),
+      deletedFiles,
+      changedLines: new Map([["small.ts", 5], ["big.ts", 10]]),
+      diffInlined: true,
+    });
+    expect(zeroReadPrompt).toContain("- small.ts");
+    expect(zeroReadPrompt).toContain("- big.ts");
+
+    const nonInlinedPrompt = buildSecondLookPrompt({
+      task: sliceTask!,
+      findingsCount: 2,
+      openedFiles: new Set(["big.ts"]),
+      deletedFiles,
+      changedLines,
+      diffInlined: false,
+    });
+    expect(nonInlinedPrompt).toContain("- small.ts");
+    expect(nonInlinedPrompt).not.toContain("- big.ts");
   });
 });
