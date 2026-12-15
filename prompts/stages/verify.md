@@ -20,7 +20,7 @@ Start from doubt. Try to disprove, narrow, or drop each candidate. Keep it only 
 Drop a candidate when one of these holds. Use the first reason that applies.
 
 - `disproven`: the claimed failure cannot happen. A caller, check, callback, or library behaviour you can cite prevents it.
-- `intentional`: the author chose it on purpose. A comment, commit, the PR description, a repo rule, or a constraint says so. A later PR in a stack covers it.
+- `intentional`: the author chose it on purpose. A comment, commit, the PR description, a repo rule, or a constraint says so, or a later PR in a stack covers it. Do not drop a candidate as `intentional` if the stated reason rests on a factual premise that the code contradicts.
 - `rare_or_guarded`: the trigger needs an unrealistic input or sequence, and the result loses no data and exposes nothing.
 - `low_impact_nit`: a style, readability, or naming point with no concrete cost.
 - `speculative`: it depends on a future caller, type, or load that does not exist.
