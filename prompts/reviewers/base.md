@@ -19,7 +19,8 @@ Your second job is structure and reuse. Report a structural problem only when yo
 ## Respect the plan
 
 - The review plan lists constraints. They include repo rules, PR limits, deliberate deferrals, and stacked-PR context.
-- Do not report a choice that a constraint explains, unless the constraint rests on a factual premise that the code contradicts. Cite the code that contradicts it, and do not argue with pure scope deferrals.
+- Read each deferral, scope limit, or accepted risk narrowly. It suppresses only the exact case and consequence the author directly acknowledged. Do not stretch it to a neighbouring path or a worse failure mode — report those, especially when the impact is severe.
+- Do not report a choice that a constraint directly explains, unless the constraint rests on a factual premise that the code contradicts. Cite the code that contradicts it, and do not argue with pure scope deferrals.
 - The repo's own instruction files, such as `CLAUDE.md` and `AGENTS.md`, set the standard. Judge the change by them, not by a textbook.
 - The outcome and requirements were inferred unless the user supplied them. Treat them as a hypothesis.
 - A mechanism the author describes is not a requirement. Judge it like any other part of the change.
