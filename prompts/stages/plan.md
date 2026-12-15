@@ -17,12 +17,12 @@ Read the change description, the commit messages, the diff, and any repo guidanc
 
 List the facts that tell a reviewer a choice is deliberate. Each one is a short sentence.
 
-- Rules from the repo guidance files that apply to this change.
+- Architectural, security, or behaviour rules from the repo guidance files that apply to this change. Skip comment, formatting, naming, and commit-message rules — reviewers ignore style nits.
 - Limits the author states for this PR.
 - Work the author defers on purpose.
 - Stacked-PR context. If the description or commits say a later PR uses something this branch adds, say so.
 
-Do not invent constraints. Leave the list empty when the inputs state none.
+Do not invent constraints, and do not review the code inside constraints. Leave the list empty when the inputs state none.
 
 ## Slices
 
