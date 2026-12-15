@@ -3,7 +3,7 @@ import { collectLensFindings, type LensResult } from "./pipeline/lenses.ts";
 import { PLAN_SESSION } from "./pipeline/plan.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
 import { SYNTHESIS_SESSION, type SynthesisResult } from "./pipeline/synthesis.ts";
-import { VERIFY_SESSION_PREFIX, type VerifyResult, type VerifyStats } from "./pipeline/verify.ts";
+import { VERIFY_RECHECK_PREFIX, VERIFY_SESSION_PREFIX, type VerifyResult, type VerifyStats } from "./pipeline/verify.ts";
 import { formatCost, plural } from "./format.ts";
 import type { SessionCost } from "./progress.ts";
 import { DropReasonSchema, type Finding, type ReviewPlan, type SynthesisItem, type VerifiedGroup } from "./schema.ts";
@@ -307,7 +307,13 @@ function limitations(input: ReportInput): string[] {
     if (result.status === "failed") items.push(`Lens task ${result.taskId} failed: ${result.error}`);
   }
   if (input.dedupe.error) items.push(`Dedupe failed, each finding was verified on its own: ${input.dedupe.error}`);
-  for (const error of input.verify.errors) items.push(`A verifier failed, its candidates are kept unverified: ${error}`);
+  for (const error of input.verify.errors) {
+    items.push(
+      error.startsWith(`${VERIFY_RECHECK_PREFIX}-`)
+        ? `A verifier recheck failed, pass 1 verdicts stand: ${error}`
+        : `A verifier failed, its candidates are kept unverified: ${error}`,
+    );
+  }
   if (input.synthesis?.error) items.push(`Synthesis failed, the report has no structure section: ${input.synthesis.error}`);
   const pr = input.plan?.pullRequest;
   if (pr && pr.headCommit !== input.prepared.refs.currentCommit) {
@@ -325,9 +331,18 @@ function limitations(input: ReportInput): string[] {
   return items;
 }
 
-function verifyIndex(name: string): number {
-  const index = Number(name.slice(VERIFY_SESSION_PREFIX.length + 1));
-  return Number.isFinite(index) ? index : Number.MAX_SAFE_INTEGER;
+function compareVerifySession(a: string, b: string): number {
+  const parse = (name: string): [number, number] => {
+    if (name.startsWith(`${VERIFY_RECHECK_PREFIX}-`)) {
+      const index = Number(name.slice(VERIFY_RECHECK_PREFIX.length + 1));
+      return [1, Number.isFinite(index) ? index : Number.MAX_SAFE_INTEGER];
+    }
+    const index = Number(name.slice(VERIFY_SESSION_PREFIX.length + 1));
+    return [0, Number.isFinite(index) ? index : Number.MAX_SAFE_INTEGER];
+  };
+  const [groupA, indexA] = parse(a);
+  const [groupB, indexB] = parse(b);
+  return groupA - groupB || indexA - indexB || a.localeCompare(b);
 }
 
 // One row per session, in pipeline order.
@@ -346,7 +361,7 @@ function sessionRows(input: ReportInput): SessionRow[] {
       ...input.sessions.map((session) => session.name).filter((name) => name.startsWith(`${VERIFY_SESSION_PREFIX}-`)),
       ...failedVerifiers,
     ]),
-  ].sort((a, b) => verifyIndex(a) - verifyIndex(b) || a.localeCompare(b));
+  ].sort(compareVerifySession);
   const planRan = input.plan !== undefined || input.planError !== undefined;
   return [
     ...(planRan ? [row(PLAN_SESSION, input.planError ? "failed" : input.plan?.reusedFromRun ? "reused" : "done")] : []),

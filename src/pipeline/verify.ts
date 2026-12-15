@@ -15,6 +15,9 @@ import type { PreparedReview } from "./prepare.ts";
 import { GIT_TOOLS, gitHistoryServer } from "./sources.ts";
 
 export const VERIFY_SESSION_PREFIX = "verify";
+export const VERIFY_RECHECK_PREFIX = "verify-recheck";
+// Drop reasons that rely on judgement rather than hard disproof, so a blind second verifier rechecks them.
+export const RECHECK_DROP_REASONS: ReadonlySet<DropReason> = new Set(["speculative", "rare_or_guarded"]);
 // Up to this many candidates, each gets its own verifier, so one hard candidate cannot crowd out another.
 export const SINGLE_CANDIDATE_THRESHOLD = 12;
 export const DEFAULT_VERIFY_BATCH_SIZE = 3;
@@ -48,9 +51,29 @@ export type VerifyOptions = {
   onBatchStart?: (batch: VerifyBatch) => void;
   // kept counts candidates without a drop verdict, so a failed batch keeps all of its candidates.
   onBatchEnd?: (batch: VerifyBatch, summary: { kept: number; verdicts: VerifierItem[]; error?: string }) => void;
+  // Called before blind recheck batches run, when pass 1 dropped eligible candidates.
+  onRecheckStart?: (batches: readonly VerifyBatch[]) => void;
   // Replaces the verifier session. Tests use it.
   runBatch?: (batch: VerifyBatch) => Promise<VerifierItem[]>;
 };
+
+// Rechecks a dropped candidate in a fresh blind verifier if >=2 lenses independently raised it or pass 1 dropped it on
+// a judgement call (speculative / rare_or_guarded).
+export function shouldRecheckDrop(
+  candidate: CandidateGroup,
+  verdict: VerifierItem,
+  findingsById: ReadonlyMap<string, Finding>,
+): boolean {
+  if (verdict.verdict !== "drop") return false;
+  if (verdict.dropReason && RECHECK_DROP_REASONS.has(verdict.dropReason)) return true;
+  const lenses = new Set(
+    candidate.sourceFindingIds.flatMap((id) => {
+      const finding = findingsById.get(id);
+      return finding ? [finding.reviewerId] : [];
+    }),
+  );
+  return lenses.size >= 2;
+}
 
 function chunk<T>(items: readonly T[], size: number): T[][] {
   return Array.from({ length: Math.ceil(items.length / size) }, (_, index) => items.slice(index * size, (index + 1) * size));
@@ -62,6 +85,7 @@ export function batchCandidates(
   candidates: readonly CandidateGroup[],
   findingsById: ReadonlyMap<string, Finding>,
   maxBatchSize = DEFAULT_VERIFY_BATCH_SIZE,
+  prefix = VERIFY_SESSION_PREFIX,
 ): VerifyBatch[] {
   let groups: CandidateGroup[][];
   if (candidates.length <= SINGLE_CANDIDATE_THRESHOLD) {
@@ -81,7 +105,7 @@ export function batchCandidates(
     }
     groups.push(...chunk(alone, maxBatchSize));
   }
-  return groups.map((group, index) => ({ id: `${VERIFY_SESSION_PREFIX}-${index + 1}`, candidates: group }));
+  return groups.map((group, index) => ({ id: `${prefix}-${index + 1}`, candidates: group }));
 }
 
 function compareShown(a: VerifiedGroup, b: VerifiedGroup): number {
@@ -214,30 +238,55 @@ export async function verifyCandidates(
       return output.verdicts;
     });
 
-  const batches = batchCandidates(candidates, findingsById);
-  const results = await mapWithConcurrency(batches, options.concurrency ?? DEFAULT_VERIFY_CONCURRENCY, async (batch) => {
-    options.onBatchStart?.(batch);
-    const ids = new Set(batch.candidates.map((candidate) => candidate.id));
-    try {
-      // A verdict counts only for a candidate in its own batch, and the first verdict for a candidate wins.
-      const own = new Map<string, VerifierItem>();
-      for (const verdict of await runBatch(batch)) {
-        if (ids.has(verdict.candidateId) && !own.has(verdict.candidateId)) own.set(verdict.candidateId, verdict);
+  const runBatches = (batches: readonly VerifyBatch[]) =>
+    mapWithConcurrency(batches, options.concurrency ?? DEFAULT_VERIFY_CONCURRENCY, async (batch) => {
+      options.onBatchStart?.(batch);
+      const ids = new Set(batch.candidates.map((candidate) => candidate.id));
+      try {
+        // A verdict counts only for a candidate in its own batch, and the first verdict for a candidate wins.
+        const own = new Map<string, VerifierItem>();
+        for (const verdict of await runBatch(batch)) {
+          if (ids.has(verdict.candidateId) && !own.has(verdict.candidateId)) own.set(verdict.candidateId, verdict);
+        }
+        const verdicts = [...own.values()];
+        const dropped = verdicts.filter((verdict) => verdict.verdict === "drop").length;
+        options.onBatchEnd?.(batch, { kept: ids.size - dropped, verdicts });
+        return { batch, verdicts };
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        options.onBatchEnd?.(batch, { kept: ids.size, verdicts: [], error: message });
+        return { batch, verdicts: [], error: message };
       }
-      const verdicts = [...own.values()];
-      const dropped = verdicts.filter((verdict) => verdict.verdict === "drop").length;
-      options.onBatchEnd?.(batch, { kept: ids.size - dropped, verdicts });
-      return { batch, verdicts };
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      options.onBatchEnd?.(batch, { kept: ids.size, verdicts: [], error: message });
-      return { batch, verdicts: [], error: message };
-    }
-  });
+    });
 
-  const failed = results.filter((result) => result.error !== undefined);
-  const failedCandidateIds = new Set(failed.flatMap((result) => result.batch.candidates.map((candidate) => candidate.id)));
-  const errors = failed.map((result) => `${result.batch.id}: ${result.error}`);
-  const groups = applyVerdicts(candidates, results.flatMap((result) => result.verdicts), { includeLow: options.includeLow, failedCandidateIds });
+  const batches = batchCandidates(candidates, findingsById);
+  const pass1Results = await runBatches(batches);
+  const finalVerdicts = new Map<string, VerifierItem>();
+  for (const verdict of pass1Results.flatMap((result) => result.verdicts)) {
+    if (!finalVerdicts.has(verdict.candidateId)) finalVerdicts.set(verdict.candidateId, verdict);
+  }
+
+  const failedPass1 = pass1Results.filter((result) => result.error !== undefined);
+  const failedCandidateIds = new Set(failedPass1.flatMap((result) => result.batch.candidates.map((candidate) => candidate.id)));
+  const errors = failedPass1.map((result) => `${result.batch.id}: ${result.error}`);
+
+  const toRecheck = candidates.filter((candidate) => {
+    const verdict = finalVerdicts.get(candidate.id);
+    return verdict !== undefined && shouldRecheckDrop(candidate, verdict, findingsById);
+  });
+  if (toRecheck.length > 0) {
+    const recheckBatches = batchCandidates(toRecheck, findingsById, DEFAULT_VERIFY_BATCH_SIZE, VERIFY_RECHECK_PREFIX);
+    options.onRecheckStart?.(recheckBatches);
+    const recheckResults = await runBatches(recheckBatches);
+    for (const result of recheckResults) {
+      if (result.error !== undefined) errors.push(`${result.batch.id}: ${result.error}`);
+      // A candidate stays dropped only if both verifiers drop it. If the recheck fails or omits it, pass 1's drop stands.
+      for (const verdict of result.verdicts) {
+        finalVerdicts.set(verdict.candidateId, verdict);
+      }
+    }
+  }
+
+  const groups = applyVerdicts(candidates, [...finalVerdicts.values()], { includeLow: options.includeLow, failedCandidateIds });
   return { groups, stats: verifyStats(groups), errors };
 }

@@ -23,6 +23,7 @@ export const LENSES: readonly Lens[] = [
 export const LENS_EFFORT: EffortLevel = "medium";
 export const DEFAULT_LENS_CONCURRENCY = 10;
 export const SECOND_LOOK_CHANGED_LINES = 30;
+export const RETRY_TASK_PREFIX = "retry:";
 const LENS_LIMITS: SessionLimits = { maxTurns: 60, maxBudgetUsd: 5, timeoutMs: 20 * 60_000 };
 
 const SINGLE_SLICE_GROUP = "Slice";
@@ -46,17 +47,18 @@ export type ReviewTask = { id: string; label: string; group: string; lens: Lens;
 
 export function buildReviewTasks(
   plan: ReviewPlan,
-  options: { lenses?: readonly Lens[]; sliceDiffs?: ReadonlyMap<string, string> } = {},
+  options: { lenses?: readonly Lens[]; sliceDiffs?: ReadonlyMap<string, string>; idPrefix?: string } = {},
 ): ReviewTask[] {
   if (plan.slices.length === 0) return [];
   const lenses = options.lenses ?? LENSES;
+  const prefix = options.idPrefix ?? "";
   // With one slice, the slice is the branch, so ids and groups need no slice name.
   const single = plan.slices.length === 1;
   const sliceTasks = plan.slices.flatMap((slice) =>
     lenses
       .filter((lens) => lens.scope === "slice")
       .map((lens) => ({
-        id: single ? lens.id : `slice:${slice.id}:${lens.id}`,
+        id: `${prefix}${single ? lens.id : `slice:${slice.id}:${lens.id}`}`,
         label: lens.id,
         group: single ? SINGLE_SLICE_GROUP : slice.name,
         lens,
@@ -66,7 +68,7 @@ export function buildReviewTasks(
   );
   const branchTasks = lenses
     .filter((lens) => lens.scope === "branch")
-    .map((lens) => ({ id: lens.id, label: lens.id, group: BRANCH_GROUP, lens }));
+    .map((lens) => ({ id: `${prefix}${lens.id}`, label: lens.id, group: BRANCH_GROUP, lens }));
   return [...sliceTasks, ...branchTasks];
 }
 
@@ -114,6 +116,11 @@ export function collectLensFindings(results: readonly LensResult[]): Finding[] {
   return results.flatMap((result) => (result.status === "completed" ? result.findings : []));
 }
 
+// An empty pass on a reviewable branch needs a second blind pass to confirm the code is actually clean.
+export function shouldRetryEmptyReview(results: readonly LensResult[]): boolean {
+  return results.length > 0 && results.every((result) => result.status === "completed" && result.findings.length === 0);
+}
+
 export type LensSession = {
   sharedPrompt: string;
   profile?: SessionProfile;
@@ -125,6 +132,10 @@ export type RunLensesOptions = {
   // Defaults to every lens.
   lenses?: readonly Lens[];
   sliceDiffs?: ReadonlyMap<string, string>;
+  // Prefix prepended to task ids, such as "retry:" on an empty-review blind retry.
+  idPrefix?: string;
+  // Skips single-task cache warmup when an earlier pass already warmed the shared prompt.
+  skipWarmup?: boolean;
   profile?: SessionProfile;
   // Defaults to DEFAULT_LENS_CONCURRENCY.
   concurrency?: number;
@@ -283,12 +294,17 @@ export async function runLenses(
 ): Promise<{ results: LensResult[]; sharedPrompt: string }> {
   const diff = await Bun.file(join(prepared.snapshot.dir, DIFF_PATH)).text();
   const sharedPrompt = sharedV2ReviewPrompt(prepared, plan, diff);
-  const tasks = buildReviewTasks(plan, { lenses: options.lenses, sliceDiffs: options.sliceDiffs });
+  const tasks = buildReviewTasks(plan, {
+    lenses: options.lenses,
+    sliceDiffs: options.sliceDiffs,
+    idPrefix: options.idPrefix,
+  });
   const runTask = options.runTask ?? lensTaskRunner(prepared, diff);
   const [first] = tasks;
   const { promise: cached, resolve: markCached } = Promise.withResolvers<void>();
+  if (options.skipWarmup) markCached();
   const results = await mapWithConcurrency(tasks, options.concurrency ?? DEFAULT_LENS_CONCURRENCY, async (task) => {
-    const warming = task === first;
+    const warming = !options.skipWarmup && task === first;
     options.onStart?.(task);
     if (!warming) await cached;
     let result: LensResult;

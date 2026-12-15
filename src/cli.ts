@@ -39,8 +39,10 @@ import {
   DEFAULT_LENS_CONCURRENCY,
   LENS_EFFORT,
   LENSES,
+  RETRY_TASK_PREFIX,
   runLenses,
   selectLenses,
+  shouldRetryEmptyReview,
   type Lens,
   type LensResult,
 } from "./pipeline/lenses.ts";
@@ -500,15 +502,19 @@ async function reviewWithBoard(
   profile: SessionProfile,
   view: ProgressView,
   concurrency: number | undefined,
+  options: { label?: string; idPrefix?: string; skipWarmup?: boolean } = {},
 ): Promise<{ results: LensResult[]; sharedPrompt: string }> {
+  const { label = "Review", idPrefix, skipWarmup } = options;
   view.beginBoard(
-    "Review",
-    buildReviewTasks(plan, { lenses, sliceDiffs }).map((task) => ({ key: task.id, label: task.label, group: task.group })),
+    label,
+    buildReviewTasks(plan, { lenses, sliceDiffs, idPrefix }).map((task) => ({ key: task.id, label: task.label, group: task.group })),
     (count) => nounFor(count, "finding"),
   );
   const review = await runLenses(prepared, plan, {
     lenses,
     sliceDiffs,
+    idPrefix,
+    skipWarmup,
     profile,
     concurrency,
     onStart: (task) => view.start(task.id, task.label),
@@ -560,6 +566,14 @@ async function verifyWithBoard(
     profile,
     concurrency: options.concurrency,
     includeLow: options.includeLow,
+    onRecheckStart: (batches) => {
+      view.endBoard();
+      view.beginBoard(
+        "Verify (recheck)",
+        batches.map((batch) => ({ key: batch.id, label: batch.id })),
+        () => "kept",
+      );
+    },
     onBatchStart: (batch) => view.start(batch.id, batch.id),
     onBatchEnd: (batch, { kept, verdicts, error }) =>
       error ? view.fail(batch.id, error) : view.succeed(batch.id, { count: kept, detail: verdictDetail(verdicts) }),
@@ -758,15 +772,18 @@ async function reviewAndReport(
     const sliceDiffs = await writeSliceDiffs(prepared, plan.slices);
 
     const reviewers = reviewerProfile(profile, options);
-    const { results: lensResults, sharedPrompt } = await reviewWithBoard(
-      prepared,
-      plan,
-      options.only ?? LENSES,
-      sliceDiffs,
-      reviewers,
-      view,
-      options.concurrency,
-    );
+    const activeLenses = options.only ?? LENSES;
+    const firstPass = await reviewWithBoard(prepared, plan, activeLenses, sliceDiffs, reviewers, view, options.concurrency);
+    let lensResults = firstPass.results;
+    const { sharedPrompt } = firstPass;
+    if (shouldRetryEmptyReview(lensResults)) {
+      const retryPass = await reviewWithBoard(prepared, plan, activeLenses, sliceDiffs, reviewers, view, options.concurrency, {
+        label: "Review (retry)",
+        idPrefix: RETRY_TASK_PREFIX,
+        skipWarmup: true,
+      });
+      lensResults = [...lensResults, ...retryPass.results];
+    }
     const findings = collectLensFindings(lensResults);
     const dedupe = await dedupeWithProgress(findings, plan, profile, view);
     const verify =

@@ -229,14 +229,26 @@ describe("markdown report", () => {
   test("sorts verify sessions numerically regardless of completion order", () => {
     const markdown = renderReport({
       ...fullInput(),
-      verify: { ...fullInput().verify, errors: [] },
+      verify: { ...fullInput().verify, errors: ["verify-recheck-2: timed out"] },
       sessions: [
+        { name: "verify-recheck-10", turns: 1, tokens: 100, costUsd: 0.01 },
         { name: "verify-10", turns: 1, tokens: 100, costUsd: 0.01 },
+        { name: "verify-recheck-1", turns: 1, tokens: 100, costUsd: 0.01 },
         { name: "verify-2", turns: 1, tokens: 100, costUsd: 0.01 },
         { name: "verify-1", turns: 1, tokens: 100, costUsd: 0.01 },
       ],
     });
-    expect(markdown).toContain(["- verify-1: done · ~$0.01", "- verify-2: done · ~$0.01", "- verify-10: done · ~$0.01"].join("\n"));
+    expect(markdown).toContain(
+      [
+        "- verify-1: done · ~$0.01",
+        "- verify-2: done · ~$0.01",
+        "- verify-10: done · ~$0.01",
+        "- verify-recheck-1: done · ~$0.01",
+        "- verify-recheck-2: failed",
+        "- verify-recheck-10: done · ~$0.01",
+      ].join("\n"),
+    );
+    expect(markdown).toContain("- A verifier recheck failed, pass 1 verdicts stand: verify-recheck-2: timed out");
   });
 });
 

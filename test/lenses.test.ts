@@ -14,10 +14,12 @@ import {
   LENS_EFFORT,
   LENSES,
   lensRequest,
+  RETRY_TASK_PREFIX,
   runLenses,
   SECOND_LOOK_CHANGED_LINES,
   selectLenses,
   sharedV2ReviewPrompt,
+  shouldRetryEmptyReview,
   type LensResult,
   type ReviewTask,
 } from "../src/pipeline/lenses.ts";
@@ -149,6 +151,15 @@ describe("buildReviewTasks", () => {
     ]);
     expect(buildReviewTasks(plan(slices), { lenses: selectLenses(["structure"]) }).map((task) => task.id)).toEqual(["structure"]);
   });
+
+  test("applies idPrefix for blind retries without changing labels or groups", () => {
+    const tasks = buildReviewTasks(plan([slice("all", ["app.ts"])]), { idPrefix: RETRY_TASK_PREFIX });
+    expect(tasks.map(({ id, label, group }) => ({ id, label, group }))).toEqual([
+      { id: "retry:correctness", label: "correctness", group: "Slice" },
+      { id: "retry:contracts", label: "contracts", group: "Slice" },
+      { id: "retry:structure", label: "structure", group: "Whole branch" },
+    ]);
+  });
 });
 
 describe("sharedV2ReviewPrompt", () => {
@@ -228,6 +239,31 @@ describe("collectLensFindings", () => {
   });
 });
 
+describe("shouldRetryEmptyReview", () => {
+  test("triggers only when tasks ran, every task completed, and 0 findings were returned", () => {
+    const finding = { id: "a-1" } as Finding;
+    expect(shouldRetryEmptyReview([])).toBe(false);
+    expect(
+      shouldRetryEmptyReview([
+        { taskId: "correctness", reviewerId: "correctness", status: "completed", findings: [] },
+        { taskId: "contracts", reviewerId: "contracts", status: "completed", findings: [] },
+      ]),
+    ).toBe(true);
+    expect(
+      shouldRetryEmptyReview([
+        { taskId: "correctness", reviewerId: "correctness", status: "completed", findings: [finding] },
+        { taskId: "contracts", reviewerId: "contracts", status: "completed", findings: [] },
+      ]),
+    ).toBe(false);
+    expect(
+      shouldRetryEmptyReview([
+        { taskId: "correctness", reviewerId: "correctness", status: "completed", findings: [] },
+        { taskId: "contracts", reviewerId: "contracts", status: "failed", error: "boom" },
+      ]),
+    ).toBe(false);
+  });
+});
+
 describe("runLenses", () => {
   const twoSlices = plan([slice("billing", ["billing.ts"]), slice("api", ["api.ts"])]);
   let spy: ReturnType<typeof spyOn> | undefined;
@@ -288,6 +324,19 @@ describe("runLenses", () => {
     });
     expect(results.slice(1).every((result) => result.status === "completed")).toBe(true);
     expect(events.indexOf("start slice:api:correctness")).toBeGreaterThan(events.indexOf("end slice:billing:correctness"));
+  });
+
+  test("skipWarmup starts retry tasks concurrently with prefixed ids", async () => {
+    const events: string[] = [];
+    const { results } = await runLenses(prepared, twoSlices, {
+      idPrefix: RETRY_TASK_PREFIX,
+      skipWarmup: true,
+      runTask: fakeRunner(events),
+    });
+    expect(results.map((r) => r.taskId)).toEqual(buildReviewTasks(twoSlices, { idPrefix: RETRY_TASK_PREFIX }).map((t) => t.id));
+    // All 5 tasks start before the first reply arrives when warmup is skipped.
+    const firstReply = events.findIndex((event) => event.startsWith("reply "));
+    expect(events.slice(0, firstReply).filter((event) => event.startsWith("start "))).toHaveLength(5);
   });
 
   test("a failed branch task has no slice id", async () => {

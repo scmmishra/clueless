@@ -5,6 +5,7 @@ import {
   applyVerdicts,
   batchCandidates,
   DEFAULT_VERIFY_BATCH_SIZE,
+  shouldRecheckDrop,
   SINGLE_CANDIDATE_THRESHOLD,
   verifyCandidates,
   verifyRequest,
@@ -365,5 +366,103 @@ describe("verifyCandidates", () => {
     expect(call.alsoReadable).toEqual(["/base", "/deps"]);
     expect(call.extraTools?.names).toEqual(["mcp__git__log", "mcp__git__blame", "mcp__git__show"]);
     expect(result.groups[0]).toMatchObject({ id: "c1", verdict: "keep", priority: "high" });
+  });
+
+  test("blindly rechecks speculative, rare_or_guarded, and multi-lens drops", async () => {
+    const findings = [
+      finding("c1-a", "a.ts", { reviewerId: "correctness" }),
+      finding("c1-b", "a.ts", { reviewerId: "contracts" }),
+      finding("c2-f", "b.ts", { reviewerId: "correctness" }),
+      finding("c3-f", "c.ts", { reviewerId: "correctness" }),
+      finding("c4-f", "d.ts", { reviewerId: "correctness" }),
+    ];
+    const candidates = [
+      candidate("c1", ["c1-a", "c1-b"]), // >=2 lenses, dropped as disproven -> recheck
+      candidate("c2", ["c2-f"]), // 1 lens, dropped as speculative -> recheck
+      candidate("c3", ["c3-f"]), // 1 lens, dropped as rare_or_guarded -> recheck
+      candidate("c4", ["c4-f"]), // 1 lens, dropped as disproven -> no recheck
+    ];
+    const recheckStarted: string[][] = [];
+    const seenBatches: string[] = [];
+
+    const result = await verifyCandidates(prepared, candidates, findings, {
+      sharedPrompt: "shared",
+      onRecheckStart: (batches) => recheckStarted.push(batches.map((b) => b.id)),
+      runBatch: async (batch) => {
+        seenBatches.push(batch.id);
+        if (!batch.id.startsWith("verify-recheck-")) {
+          return batch.candidates.map((c) => {
+            if (c.id === "c1") return drop("c1", "disproven");
+            if (c.id === "c2") return drop("c2", "speculative");
+            if (c.id === "c3") return drop("c3", "rare_or_guarded");
+            return drop("c4", "disproven");
+          });
+        }
+        // Recheck flips c1 and c2 to keep, confirms c3 drop.
+        return batch.candidates.map((c) => {
+          if (c.id === "c1") return keep("c1", "high");
+          if (c.id === "c2") return keep("c2", "medium");
+          return drop("c3", "disproven");
+        });
+      },
+    });
+
+    expect(recheckStarted).toEqual([["verify-recheck-1", "verify-recheck-2", "verify-recheck-3"]]);
+    expect(seenBatches).toEqual([
+      "verify-1",
+      "verify-2",
+      "verify-3",
+      "verify-4",
+      "verify-recheck-1",
+      "verify-recheck-2",
+      "verify-recheck-3",
+    ]);
+    const byId = new Map(result.groups.map((g) => [g.id, g]));
+    expect(byId.get("c1")).toMatchObject({ verdict: "keep", priority: "high", shown: true });
+    expect(byId.get("c2")).toMatchObject({ verdict: "keep", priority: "medium", shown: true });
+    expect(byId.get("c3")).toMatchObject({ verdict: "drop", dropReason: "disproven", shown: false });
+    expect(byId.get("c4")).toMatchObject({ verdict: "drop", dropReason: "disproven", shown: false });
+    expect(result.stats).toEqual({
+      checked: 4,
+      kept: 2,
+      shown: 2,
+      hiddenLow: 0,
+      dropped: 2,
+      byReason: { disproven: 2 },
+      unverified: 0,
+    });
+  });
+
+  test("keeps pass 1 drop standing when a recheck session fails", async () => {
+    const { candidates, findingsById } = fixture(["a.ts"]);
+    const result = await verifyCandidates(prepared, candidates, [...findingsById.values()], {
+      sharedPrompt: "shared",
+      runBatch: async (batch) => {
+        if (batch.id.startsWith("verify-recheck-")) throw new Error("recheck timed out");
+        return [drop("c1", "speculative")];
+      },
+    });
+    expect(result.groups[0]).toMatchObject({ id: "c1", verdict: "drop", dropReason: "speculative", shown: false });
+    expect(result.errors).toEqual(["verify-recheck-1: recheck timed out"]);
+  });
+});
+
+describe("shouldRecheckDrop", () => {
+  test("matches multi-lens drops and judgement-call drop reasons only", () => {
+    const findingsById = new Map([
+      ["f1", finding("f1", "a.ts", { reviewerId: "correctness" })],
+      ["f2", finding("f2", "a.ts", { reviewerId: "correctness" })],
+      ["f3", finding("f3", "a.ts", { reviewerId: "contracts" })],
+    ]);
+    const singleLensTwoFindings = candidate("c1", ["f1", "f2"]);
+    const twoLenses = candidate("c2", ["f1", "f3"]);
+
+    expect(shouldRecheckDrop(singleLensTwoFindings, drop("c1", "disproven"), findingsById)).toBe(false);
+    expect(shouldRecheckDrop(singleLensTwoFindings, drop("c1", "intentional"), findingsById)).toBe(false);
+    expect(shouldRecheckDrop(singleLensTwoFindings, drop("c1", "low_impact_nit"), findingsById)).toBe(false);
+    expect(shouldRecheckDrop(singleLensTwoFindings, drop("c1", "speculative"), findingsById)).toBe(true);
+    expect(shouldRecheckDrop(singleLensTwoFindings, drop("c1", "rare_or_guarded"), findingsById)).toBe(true);
+    expect(shouldRecheckDrop(twoLenses, drop("c2", "disproven"), findingsById)).toBe(true);
+    expect(shouldRecheckDrop(twoLenses, keep("c2", "high"), findingsById)).toBe(false);
   });
 });
