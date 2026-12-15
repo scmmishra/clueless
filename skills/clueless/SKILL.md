@@ -57,6 +57,11 @@ Keep the run name from the report header (e.g. `Run brave-otter-k7m`).
 2. **Present clearly.**
    - Lead with `## Structure` if present, explaining the shared cause and which findings it covers.
    - Then walk through findings in priority order with your verdict for each.
+   - Rank each finding as P0, P1 or P2, and show the rank next to it. Set the rank from what you verified in the code, not from the report's `high`, `medium` or `low`. Those are a starting point.
+     - **P0:** a confirmed defect that loses or corrupts data, breaks auth or isolation, or breaks a core flow. Fix it before merge.
+     - **P1:** a confirmed defect with a real cost that needs an unusual trigger or has a limited impact. Fix it before merge or file a follow-up.
+     - **P2:** a minor issue, a polish item, or a finding you rated `overstated`. It can wait.
+   - Drop `intentional` and `invalid` findings from the ranking. List them separately with the reason.
    - Use plain, simple language — assume the user may not have read the diff.
    - Mention the model used, the run name, and any limitations (partial `--only`, hidden low-priority findings, uncommitted changes).
    - Do not edit code unless the user asks; offer to.
