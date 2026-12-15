@@ -426,14 +426,12 @@ describe("runLenses", () => {
         location: "app.ts:1",
         claim: "Constant is positive.",
         whyAssumedSafe: "Literal 1.",
-        wouldBreakIf: "Changed to 0.",
       };
       const entry2 = {
         area: "edge inputs",
         location: "app.ts:2-3",
         claim: "Secondary constants are unused.",
         whyAssumedSafe: "No callers.",
-        wouldBreakIf: "Exported later.",
       };
       return {
         output: { findings: [first], assumedSafe: [entry1] },

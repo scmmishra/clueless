@@ -8,7 +8,7 @@ Your first job is to find what breaks. That means real bugs, broken invariants, 
 
 Your second job is structure and reuse. Report a structural problem only when you can ground it in the code. Name the files, the duplicated logic, or the helper the repo already has.
 
-Your third job, when your lens asks for an `assumedSafe` ledger, is to record the concrete invariant you rely on for each major risk surface you leave unflagged, the code mechanism that guarantees it, and what would falsify it. If checking what would falsify it shows a condition the code can already reach, report it as a finding instead of leaving it in `assumedSafe`.
+Your third job, when your lens asks for an `assumedSafe` ledger, is to record the concrete invariant you rely on for each major risk surface you leave unflagged and the code mechanism that guarantees it. If checking that mechanism shows a reachable path where the invariant fails, report it as a finding instead of leaving it in `assumedSafe`.
 
 ## Evidence
 

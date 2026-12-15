@@ -41,7 +41,6 @@ export const AssumedSafeEntrySchema = z.object({
   location: z.string().min(1),
   claim: z.string().min(1),
   whyAssumedSafe: z.string().min(1),
-  wouldBreakIf: z.string().min(1),
 });
 
 export const ReviewerOutputSchema = z.object({

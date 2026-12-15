@@ -50,7 +50,7 @@ List the concrete, falsifiable invariants you rely on to leave the rest of the c
 
 Cover the main risk surfaces for your lens across every changed file in your scope, such as state transitions, concurrency, validation and edge inputs, error and rollback paths, escaping and trust boundaries, and caller or storage contracts.
 
-Do not write generic statements about code quality. Make each entry specific enough that another engineer could try to construct a counterexample to break it. If writing `wouldBreakIf` reveals a condition the code can already reach, report it in `findings` instead of `assumedSafe`.
+Do not write generic statements about code quality. Make each entry specific enough that another engineer could verify the claim against the code. If checking `whyAssumedSafe` shows a reachable path where the invariant fails, report it in `findings` instead of `assumedSafe`.
 
 Each entry has these fields. Every string must be non-empty.
 
@@ -58,4 +58,3 @@ Each entry has these fields. Every string must be non-empty.
 - `location`: exact file path and line numbers in the snapshot, such as `path/to/file.ext:10-24`.
 - `claim`: the concrete invariant you believe holds.
 - `whyAssumedSafe`: the specific mechanism in the code that guarantees `claim`.
-- `wouldBreakIf`: the concrete condition or execution sequence that would falsify `claim`.

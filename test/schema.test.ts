@@ -51,7 +51,6 @@ describe("AssumedSafeEntrySchema and reviewer output schemas", () => {
     location: "src/cache.ts:10-20",
     claim: "Two writes cannot corrupt the index.",
     whyAssumedSafe: "Writes acquire the table lock first.",
-    wouldBreakIf: "A caller writes outside the lock.",
   };
 
   test("accepts valid assumedSafe entries on LedgerReviewerOutputSchema and findings-only on ReviewerOutputSchema", () => {
@@ -62,8 +61,8 @@ describe("AssumedSafeEntrySchema and reviewer output schemas", () => {
   });
 
   test("rejects an assumedSafe entry with a missing or empty field", () => {
-    const { wouldBreakIf: _missing, ...withoutBreak } = entry;
-    expect(AssumedSafeEntrySchema.safeParse(withoutBreak).success).toBe(false);
+    const { whyAssumedSafe: _missing, ...withoutWhy } = entry;
+    expect(AssumedSafeEntrySchema.safeParse(withoutWhy).success).toBe(false);
     expect(AssumedSafeEntrySchema.safeParse({ ...entry, claim: "" }).success).toBe(false);
     expect(LedgerReviewerOutputSchema.safeParse({ findings: [] }).success).toBe(false);
   });
