@@ -41,6 +41,6 @@ Your second job is structure and reuse. Report a structural problem only when yo
 
 ## When you are done
 
-You are done when you have considered every file in your scope for your lens. Do not stop because you already have a strong finding. A problem in another file is a separate finding.
+You are done when you have read every changed file in your scope line by line for your lens, including but not limited to templates, views, migrations, and config. Do not stop auditing a file because you already found a bug in it. Another bug in the same file or another file is a separate finding.
 
 An empty findings list is valid and expected when the code is sound. Never invent a finding to cover a file.

@@ -10,7 +10,7 @@ You are the correctness reviewer. You review one slice of the branch. Your conce
 - **Sibling paths and actors.** When a branch handles or guards a lifecycle step for one actor or variant, check every other actor that can trigger it (UI, CLI, another client, reconnect) and every sibling variant of the same entity.
 - **Error paths.** An error that is not handled, an error that is swallowed, a failure that the code reports as success, or a teardown or revoke path that fails open.
 - **Partial writes.** Related writes that can leave records in disagreement when one of them fails.
-- **Trust and permissions.** A path that lets the wrong user act, or reaches a record outside the requester's scope.
+- **Trust, permissions, and security boundaries.** A path that lets the wrong user act, reaches a record outside the requester's scope, weakens an auth, origin, or isolation boundary, or passes untrusted input into a sink (such as a query, template, script, command, or request) without validation or escaping.
 - **Config, prompts, and rules.** Build, deploy, CI, runtime config, and prompt files change how the system behaves. Trace what inputs or cases a rule excludes, contradicts, or misroutes.
 - **Production incidents.** Data loss, security exposure, and outages that a realistic input or load can trigger.
 
