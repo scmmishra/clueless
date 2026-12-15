@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { extractReadPaths, isInsideDir, recordOpenedFile, runSession, twoTurnPrompt, type SessionStats } from "../src/agent.ts";
+import * as codex from "../src/codex.ts";
 
 const OutputSchema = z.object({ items: z.array(z.string()) });
 
@@ -213,5 +214,29 @@ describe("runSession followUp", () => {
     );
 
     expect(res).toEqual({ output: { items: ["pass-1"] }, costUsd: 1.2, durationMs: 300 });
+  });
+});
+
+describe("runSession provider dispatch", () => {
+  let spy: ReturnType<typeof spyOn> | undefined;
+  afterEach(() => spy?.mockRestore());
+
+  test("routes codex models to runCodexSession", async () => {
+    spy = spyOn(codex, "runCodexSession").mockResolvedValue({
+      output: { items: ["from-codex"] },
+      costUsd: 0,
+      durationMs: 12,
+    });
+    const res = await runSession({
+      name: "relay",
+      systemPrompt: "sys",
+      prompt: "prompt",
+      schema: OutputSchema,
+      effort: "medium",
+      limits: { maxTurns: 10, maxBudgetUsd: 5, timeoutMs: 5000 },
+      profile: { model: "gpt-6.3-astra" },
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(res.output).toEqual({ items: ["from-codex"] });
   });
 });

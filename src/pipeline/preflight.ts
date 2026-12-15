@@ -1,5 +1,7 @@
 import { claudeExecutable, withIdleSession } from "../agent.ts";
 import { BUILD_INFO } from "../build-info.ts";
+import { codexExecutable, codexLoggedIn } from "../codex.ts";
+import type { ModelProvider } from "../models.ts";
 
 export type Prerequisite = {
   name: string;
@@ -34,28 +36,47 @@ async function claudeLoggedIn(): Promise<boolean> {
   }
 }
 
-export const PHASE_ONE_PREREQUISITES: readonly Prerequisite[] = [
-  {
-    name: "Git",
-    fix: "Install Git and make sure `git` is on your PATH.",
-    check: gitInstalled,
-  },
-  // Only the compiled binary depends on an installed Claude Code.
-  ...(BUILD_INFO
-    ? [
-        {
-          name: "Claude Code",
-          fix: "Install Claude Code and make sure `claude` is on your PATH.",
-          check: async () => claudeExecutable() !== undefined,
-        },
-      ]
-    : []),
-  {
-    name: "Claude Code login",
-    fix: "Run `claude` once and log in, or set ANTHROPIC_API_KEY.",
-    check: claudeLoggedIn,
-  },
-];
+export function prerequisitesFor(providers: ReadonlySet<ModelProvider>): Prerequisite[] {
+  const list: Prerequisite[] = [
+    {
+      name: "Git",
+      fix: "Install Git and make sure `git` is on your PATH.",
+      check: gitInstalled,
+    },
+  ];
+  if (providers.has("claude")) {
+    // Only the compiled binary depends on an installed Claude Code.
+    if (BUILD_INFO) {
+      list.push({
+        name: "Claude Code",
+        fix: "Install Claude Code and make sure `claude` is on your PATH.",
+        check: async () => claudeExecutable() !== undefined,
+      });
+    }
+    list.push({
+      name: "Claude Code login",
+      fix: "Run `claude` once and log in, or set ANTHROPIC_API_KEY.",
+      check: claudeLoggedIn,
+    });
+  }
+  if (providers.has("codex")) {
+    list.push(
+      {
+        name: "Codex CLI",
+        fix: "Install Codex CLI and make sure `codex` is on your PATH.",
+        check: async () => codexExecutable() !== undefined,
+      },
+      {
+        name: "Codex login",
+        fix: "Run `codex login`, or set OPENAI_API_KEY.",
+        check: codexLoggedIn,
+      },
+    );
+  }
+  return list;
+}
+
+export const PHASE_ONE_PREREQUISITES: readonly Prerequisite[] = prerequisitesFor(new Set(["claude"]));
 
 export async function checkPrerequisites(
   prerequisites: readonly Prerequisite[] = PHASE_ONE_PREREQUISITES,

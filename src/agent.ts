@@ -11,11 +11,22 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { BUILD_INFO } from "./build-info.ts";
+import { runCodexSession } from "./codex.ts";
+import { OPUS_MODEL, providerForModel } from "./models.ts";
 
-export const OPUS_MODEL = "claude-opus-5-5";
-export const FABLE_MODEL = "claude-fable-5-2";
-export const SONNET_MODEL = "claude-sonnet-5-5";
-export const HAIKU_MODEL = "claude-haiku-5-5";
+export {
+  ASTRA_MODEL,
+  FABLE_MODEL,
+  HAIKU_MODEL,
+  LUNA_MODEL,
+  OPUS_MODEL,
+  SOL_MODEL,
+  SONNET_MODEL,
+  TERRA_MODEL,
+  providerForModel,
+  type ModelProvider,
+  type ModelSpec,
+} from "./models.ts";
 export const READ_ONLY_TOOLS = ["Read", "Grep", "Glob"];
 
 const IDLE_SESSION_TIMEOUT_MS = 30_000;
@@ -191,7 +202,7 @@ function resultError(result: SDKResultMessage): string {
   return details ? `${result.subtype}: ${details}` : result.subtype;
 }
 
-function sessionEffort(input: SessionInput<z.ZodType>): EffortLevel | undefined {
+export function sessionEffort(input: SessionInput<z.ZodType>): EffortLevel | undefined {
   const override = input.profile?.effort;
   if (override === null) return undefined;
   return override ?? input.effort;
@@ -202,6 +213,9 @@ export async function runSession<T extends z.ZodType>(
   queryFn: typeof query = query,
 ): Promise<SessionResult<z.infer<T>>> {
   const profile = input.profile ?? DEFAULT_PROFILE;
+  if (queryFn === query && providerForModel(profile.model) === "codex") {
+    return runCodexSession(input);
+  }
   const effort = sessionEffort(input);
   const abortController = new AbortController();
   const timeout = setTimeout(() => abortController.abort(), input.limits.timeoutMs);

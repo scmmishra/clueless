@@ -5,14 +5,20 @@ import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { Command, InvalidArgumentError, Option } from "commander";
 import {
   DEFAULT_PROFILE,
-  FABLE_MODEL,
   HAIKU_MODEL,
   lowestEffort,
   OPUS_MODEL,
-  SONNET_MODEL,
   type SessionProfile,
   type SessionStats,
 } from "./agent.ts";
+import {
+  EFFORT_LEVELS,
+  MODEL_NAMES,
+  parseModelSpec,
+  providerForModel,
+  type ModelProvider,
+  type ModelSpec,
+} from "./models.ts";
 import { confirm, isCancel, multiselect } from "@clack/prompts";
 import packageJson from "../package.json" with { type: "json" };
 import { BUILD_INFO } from "./build-info.ts";
@@ -56,8 +62,9 @@ import {
   writeSliceDiffs,
   type AuthorDescription,
 } from "./pipeline/plan.ts";
-import { batchCandidates, verifyCandidates, type VerifyResult } from "./pipeline/verify.ts";
-import { checkPrerequisites } from "./pipeline/preflight.ts";
+import { verifyCandidates, batchCandidates, type VerifyResult } from "./pipeline/verify.ts";
+import { checkPrerequisites, prerequisitesFor } from "./pipeline/preflight.ts";
+import { buildRelayTasks, runRelay } from "./pipeline/relay.ts";
 import { reviewWarnings } from "./pipeline/warnings.ts";
 import { fetchPullRequest, findPullRequest, type PullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
@@ -70,13 +77,6 @@ import type { PreparedReview } from "./pipeline/prepare.ts";
 const INTERRUPTED_EXIT_CODE = 130;
 // SIGHUP arrives when the terminal closes.
 const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-const MODEL_NAMES: Record<string, string> = {
-  opus: OPUS_MODEL,
-  fable: FABLE_MODEL,
-  sonnet: SONNET_MODEL,
-  haiku: HAIKU_MODEL,
-};
-const EFFORT_LEVELS: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 // A nudge is never worth a long wait after the upgrade is done.
 const SKILL_CHECK_TIMEOUT_MS = 3000;
 
@@ -94,9 +94,14 @@ export type ReviewOptions = {
   freshIntent?: boolean;
   // Writes the report to this file instead of stdout.
   output?: string;
-  // The model and effort for the lens and verifier sessions. Plan, dedupe and synthesis keep their own.
+  // The model and effort for the lens and verifier sessions. Plan, dedupe and synthesis keep their own unless
+  // the reviewer runs on Codex, in which case they follow the primary provider.
   model?: string;
+  modelEffort?: EffortLevel;
   reasoning?: EffortLevel;
+  // Second-pass relay reviewer model and effort, verifying Pass 1's assumedSafe ledger and quiet files.
+  relayModel?: string;
+  relayEffort?: EffortLevel;
   // Reviews this pull request instead of the branch arguments. Its head and base are fetched from origin.
   pullRequest?: number;
   // How many lens or verifier sessions run at once. It changes timing only, not what they see.
@@ -128,14 +133,12 @@ function parseOutputPath(value: string): string {
   return path;
 }
 
-// Accepts a short name or a full Claude model ID.
-function parseModel(value: string): string {
-  const model = MODEL_NAMES[value] ?? (value.startsWith("claude-") ? value : undefined);
-  if (!model) {
-    const names = Object.keys(MODEL_NAMES).join(", ");
-    throw new InvalidArgumentError(`Choose from ${names}, or a full model ID such as ${OPUS_MODEL}.`);
+function parseModelOption(value: string): ModelSpec {
+  try {
+    return parseModelSpec(value);
+  } catch (error) {
+    throw new InvalidArgumentError(error instanceof Error ? error.message : String(error));
   }
-  return model;
 }
 
 function parseEffort(value: string): EffortLevel {
@@ -164,7 +167,7 @@ export function createProgram(
     .addOption(
       new Option("--debug", "run every session on Haiku at the lowest effort, to test the pipeline cheaply")
         // Debug fixes the model and effort for every session.
-        .conflicts(["model", "reasoning"]),
+        .conflicts(["model", "reasoning", "relay"]),
     )
     .option(
       "--only <lenses>",
@@ -184,8 +187,13 @@ export function createProgram(
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option(
       "--model <model>",
-      `reviewer model: ${Object.keys(MODEL_NAMES).join(", ")} or a full model ID (default: opus)`,
-      parseModel,
+      `reviewer model: ${Object.keys(MODEL_NAMES).join(", ")} or a full model ID, with optional :effort (default: opus)`,
+      parseModelOption,
+    )
+    .option(
+      "--relay <model>",
+      "run a second-pass relay reviewer that verifies Pass 1's assumedSafe ledger and quiet files: <model>[:<effort>]",
+      parseModelOption,
     )
     .option(
       "--reasoning <level>",
@@ -203,7 +211,8 @@ export function createProgram(
           includeLow?: boolean;
           freshIntent?: boolean;
           output?: string;
-          model?: string;
+          model?: ModelSpec;
+          relay?: ModelSpec;
           reasoning?: EffortLevel;
           pr?: number;
           concurrency?: number;
@@ -214,6 +223,9 @@ export function createProgram(
         if (flags.pr !== undefined && (currentBranch !== DEFAULT_CURRENT_BRANCH || baseBranch !== undefined)) {
           throw new Error("Pass either --pr or branches, not both.");
         }
+        if (flags.relay && flags.only && flags.only.every((lens) => !lens.ledger)) {
+          throw new Error("--relay requires at least one lens that emits an assumedSafe ledger (correctness or contracts).");
+        }
         await onReview({
           currentBranch,
           baseBranch,
@@ -223,8 +235,11 @@ export function createProgram(
           includeLow: flags.includeLow,
           freshIntent: flags.freshIntent,
           output: flags.output,
-          model: flags.model,
+          model: flags.model?.model,
+          ...(flags.model?.effort ? { modelEffort: flags.model.effort } : {}),
           reasoning: flags.reasoning,
+          ...(flags.relay ? { relayModel: flags.relay.model } : {}),
+          ...(flags.relay?.effort ? { relayEffort: flags.relay.effort } : {}),
           pullRequest: flags.pr,
           concurrency: flags.concurrency,
           keepSessions: flags.keepSessions,
@@ -450,12 +465,17 @@ export function runLabel(options: LabelOptions): void {
 
 async function sessionProfile(
   options: ReviewOptions,
+  primaryModel: string,
+  primaryProvider: ModelProvider,
   view: ProgressView,
   onSessionEnd: (stats: SessionStats) => void,
 ): Promise<SessionProfile> {
   const keepSessions = options.keepSessions;
   if (keepSessions) view.note("Keeping session transcripts in ~/.claude/projects. History records each session's ID.");
-  if (!options.debug) return { ...DEFAULT_PROFILE, keepSessions, onSessionEnd };
+  if (!options.debug) {
+    const model = primaryProvider === "codex" ? primaryModel : DEFAULT_PROFILE.model;
+    return { ...DEFAULT_PROFILE, model, keepSessions, onSessionEnd };
+  }
   const effort = await lowestEffort(HAIKU_MODEL);
   view.note(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}. Not a real review.`);
   return { model: HAIKU_MODEL, effort, keepSessions, onSessionEnd };
@@ -463,8 +483,17 @@ async function sessionProfile(
 
 // --model and --reasoning change only the lens and verifier sessions. The effort is always set, so the report can name it.
 function reviewerProfile(profile: SessionProfile, options: ReviewOptions): SessionProfile {
-  const effort = options.reasoning ?? (profile.effort === undefined ? LENS_EFFORT : profile.effort);
-  return { ...profile, model: options.model ?? profile.model, effort };
+  if (options.debug) return { ...profile };
+  const model = options.model ?? profile.model;
+  const effort = options.modelEffort ?? options.reasoning ?? (profile.effort === undefined ? LENS_EFFORT : profile.effort);
+  return { ...profile, model, effort };
+}
+
+function relaySessionProfile(baseProfile: SessionProfile, options: ReviewOptions): SessionProfile | undefined {
+  if (options.debug || !options.relayModel) return undefined;
+  const model = options.relayModel;
+  const effort = options.relayEffort ?? options.reasoning ?? LENS_EFFORT;
+  return { ...baseProfile, model, effort };
 }
 
 function planDetail(plan: ReviewPlan): string {
@@ -523,6 +552,36 @@ async function reviewWithBoard(
   });
   view.endBoard();
   return review;
+}
+
+async function relayWithBoard(
+  prepared: PreparedReview,
+  plan: ReviewPlan,
+  pass1Results: readonly LensResult[],
+  sliceDiffs: ReadonlyMap<string, string>,
+  sharedPrompt: string,
+  profile: SessionProfile,
+  view: ProgressView,
+  concurrency: number | undefined,
+  options: { skipWarmup?: boolean } = {},
+): Promise<LensResult[]> {
+  view.beginBoard(
+    "Relay",
+    buildRelayTasks(plan, { sliceDiffs }).map((task) => ({ key: task.id, label: task.label, group: task.group })),
+    (count) => nounFor(count, "finding"),
+  );
+  const results = await runRelay(prepared, plan, pass1Results, {
+    sharedPrompt,
+    sliceDiffs,
+    skipWarmup: options.skipWarmup,
+    profile,
+    concurrency,
+    onStart: (task) => view.start(task.id, task.label),
+    onEnd: (task, result) =>
+      result.status === "completed" ? view.succeed(task.id, { count: result.findings.length }) : view.fail(task.id, result.error),
+  });
+  view.endBoard();
+  return results;
 }
 
 async function dedupeWithProgress(
@@ -694,9 +753,13 @@ export async function runReview(options: ReviewOptions): Promise<void> {
 
 async function reviewWithProgress(options: ReviewOptions, view: ProgressView, recording: Recording): Promise<void> {
   view.title("clueless review");
-  await view.task("prerequisites", "Prerequisites", () => checkPrerequisites());
+  const primaryModel = options.debug ? HAIKU_MODEL : (options.model ?? OPUS_MODEL);
+  const primaryProvider = providerForModel(primaryModel);
+  const relayProvider = !options.debug && options.relayModel ? providerForModel(options.relayModel) : undefined;
+  const neededProviders = new Set<ModelProvider>([primaryProvider, ...(relayProvider ? [relayProvider] : [])]);
+  await view.task("prerequisites", "Prerequisites", () => checkPrerequisites(prerequisitesFor(neededProviders)));
   recording.history = openHistory(view);
-  const profile = await sessionProfile(options, view, (stats) => {
+  const profile = await sessionProfile(options, primaryModel, primaryProvider, view, (stats) => {
     view.recordSession(stats);
     recordSafely(recording, view, () => recording.run?.recordSession(stats));
   });
@@ -772,11 +835,27 @@ async function reviewAndReport(
     const sliceDiffs = await writeSliceDiffs(prepared, plan.slices);
 
     const reviewers = reviewerProfile(profile, options);
+    const relay = relaySessionProfile(profile, options);
     const activeLenses = options.only ?? LENSES;
     const firstPass = await reviewWithBoard(prepared, plan, activeLenses, sliceDiffs, reviewers, view, options.concurrency);
     let lensResults = firstPass.results;
     const { sharedPrompt } = firstPass;
-    if (shouldRetryEmptyReview(lensResults)) {
+    if (relay) {
+      const primaryProvider = providerForModel(reviewers.model);
+      const relayProvider = providerForModel(relay.model);
+      const relayResults = await relayWithBoard(
+        prepared,
+        plan,
+        lensResults,
+        sliceDiffs,
+        sharedPrompt,
+        relay,
+        view,
+        options.concurrency,
+        { skipWarmup: primaryProvider === "claude" || relayProvider === "codex" },
+      );
+      lensResults = [...lensResults, ...relayResults];
+    } else if (shouldRetryEmptyReview(lensResults)) {
       const retryPass = await reviewWithBoard(prepared, plan, activeLenses, sliceDiffs, reviewers, view, options.concurrency, {
         label: "Review (retry)",
         idPrefix: RETRY_TASK_PREFIX,
@@ -808,7 +887,9 @@ async function reviewAndReport(
       sessions: view.sessions,
       debug: options.debug,
       runName: run?.name,
-      reviewerSetup: formatModelEffort(reviewers.model, reviewers.effort),
+      reviewerSetup: relay
+        ? `${formatModelEffort(reviewers.model, reviewers.effort)} · relay: ${formatModelEffort(relay.model, relay.effort)}`
+        : formatModelEffort(reviewers.model, reviewers.effort),
       only: options.only?.map((lens) => lens.id),
     };
     report = renderReport(reportInput);

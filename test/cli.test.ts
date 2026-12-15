@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { FABLE_MODEL, SONNET_MODEL } from "../src/agent.ts";
+import { ASTRA_MODEL, FABLE_MODEL, LUNA_MODEL, OPUS_MODEL, SOL_MODEL, SONNET_MODEL, TERRA_MODEL } from "../src/agent.ts";
 import { createProgram, recordSafely, type Recording, type ReviewOptions } from "../src/cli.ts";
 import type { ProgressView } from "../src/progress.ts";
 
@@ -57,11 +57,37 @@ describe("clueless review arguments", () => {
   test("maps --model short names to model IDs and keeps full IDs", async () => {
     expect((await parseReview(["--model", "fable"]))?.model).toBe(FABLE_MODEL);
     expect((await parseReview(["--model", "sonnet"]))?.model).toBe(SONNET_MODEL);
+    expect((await parseReview(["--model", "astra"]))?.model).toBe(ASTRA_MODEL);
+    expect((await parseReview(["--model", "sol"]))?.model).toBe(SOL_MODEL);
+    expect((await parseReview(["--model", "terra"]))?.model).toBe(TERRA_MODEL);
+    expect((await parseReview(["--model", "luna"]))?.model).toBe(LUNA_MODEL);
     expect((await parseReview(["--model", "claude-opus-5-5"]))?.model).toBe("claude-opus-5-5");
+    expect((await parseReview(["--model", "gpt-5.4"]))?.model).toBe("gpt-5.4");
   });
 
-  test("rejects an unknown --model", async () => {
-    await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow("Choose from opus, fable, sonnet, haiku");
+  test("parses inline :effort on --model and --relay", async () => {
+    const opusHigh = await parseReview(["--model", "opus:high"]);
+    expect(opusHigh?.model).toBe(OPUS_MODEL);
+    expect(opusHigh?.modelEffort).toBe("high");
+
+    const relay = await parseReview(["--relay", "astra:max"]);
+    expect(relay?.relayModel).toBe(ASTRA_MODEL);
+    expect(relay?.relayEffort).toBe("max");
+
+    const flipped = await parseReview(["--model", "astra:xhigh", "--relay", "opus:high"]);
+    expect(flipped?.model).toBe(ASTRA_MODEL);
+    expect(flipped?.modelEffort).toBe("xhigh");
+    expect(flipped?.relayModel).toBe(OPUS_MODEL);
+    expect(flipped?.relayEffort).toBe("high");
+  });
+
+  test("rejects an unknown --model and --only structure with --relay", async () => {
+    await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow(
+      "Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna",
+    );
+    await expect(parseReviewStrictly(["--only", "structure", "--relay", "astra"])).rejects.toThrow(
+      "--relay requires at least one lens",
+    );
   });
 
   test("accepts each effort level in --reasoning", async () => {
@@ -76,9 +102,10 @@ describe("clueless review arguments", () => {
     );
   });
 
-  test("rejects --debug with --model or --reasoning", async () => {
+  test("rejects --debug with --model, --reasoning, or --relay", async () => {
     await expect(parseReviewStrictly(["--debug", "--model", "sonnet"])).rejects.toThrow("cannot be used with");
     await expect(parseReviewStrictly(["--reasoning", "high", "--debug"])).rejects.toThrow("cannot be used with");
+    await expect(parseReviewStrictly(["--debug", "--relay", "astra"])).rejects.toThrow("cannot be used with");
   });
 
   test("parses a label with its finding number, verdict and note", async () => {

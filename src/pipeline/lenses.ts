@@ -19,6 +19,7 @@ import { describeSources, GIT_TOOLS, gitHistoryServer } from "./sources.ts";
 // Stage 2 of v2. Slice lenses run once per slice. Branch lenses run once, across every slice.
 export type LensScope = "slice" | "branch";
 export type LensId = ReviewerLens;
+export type ReviewerId = LensId | "relay";
 export type Lens = { id: LensId; name: string; scope: LensScope; ledger: boolean };
 
 // Each lens reads its prompt from prompts/reviewers/<id>.md.
@@ -129,15 +130,15 @@ export function lensRequest(task: ReviewTask): string {
 export type LensResult =
   | {
       taskId: string;
-      reviewerId: LensId;
+      reviewerId: ReviewerId;
       sliceId?: string;
       status: "completed";
       findings: Finding[];
       assumedSafe?: AssumedSafeEntry[];
     }
-  | { taskId: string; reviewerId: LensId; sliceId?: string; status: "failed"; error: string };
+  | { taskId: string; reviewerId: ReviewerId; sliceId?: string; status: "failed"; error: string };
 
-export type LensAssumedSafeEntry = AssumedSafeEntry & { taskId: string; reviewerId: LensId; sliceId?: string };
+export type LensAssumedSafeEntry = AssumedSafeEntry & { taskId: string; reviewerId: ReviewerId; sliceId?: string };
 
 export function collectLensFindings(results: readonly LensResult[]): Finding[] {
   return results.flatMap((result) => (result.status === "completed" ? result.findings : []));
