@@ -7,6 +7,7 @@ import { MAX_INLINE_DIFF_CHARS } from "../src/pipeline/context.ts";
 import {
   buildReviewTasks,
   buildSecondLookPrompt,
+  collectAssumedSafe,
   collectLensFindings,
   countChangedLinesByFile,
   DEFAULT_LENS_CONCURRENCY,
@@ -415,9 +416,25 @@ describe("runLenses", () => {
       input.onFirstReply?.();
       const first = reviewerFinding({ challengedDecision: "First pass issue." });
       const second = reviewerFinding({ file: "app.ts", lines: { start: 2, end: 3 }, challengedDecision: "Second look issue." });
+      const entry1 = {
+        area: "validation",
+        location: "app.ts:1",
+        claim: "Constant is positive.",
+        whyAssumedSafe: "Literal 1.",
+        wouldBreakIf: "Changed to 0.",
+      };
+      const entry2 = {
+        area: "edge inputs",
+        location: "app.ts:2-3",
+        claim: "Secondary constants are unused.",
+        whyAssumedSafe: "No callers.",
+        wouldBreakIf: "Exported later.",
+      };
       return {
-        output: { findings: [first] },
-        ...(input.name === "slice:billing:correctness" ? { followUpOutput: { findings: [first, second] } } : {}),
+        output: { findings: [first], assumedSafe: [entry1] },
+        ...(input.name === "slice:billing:correctness"
+          ? { followUpOutput: { findings: [first, second], assumedSafe: [entry1, entry2] } }
+          : {}),
         costUsd: 0,
         durationMs: 0,
       };
@@ -436,7 +453,9 @@ describe("runLenses", () => {
         ["slice:billing:correctness-1", "First pass issue."],
         ["slice:billing:correctness-2", "Second look issue."],
       ]);
+      expect(billingCorrectness.assumedSafe?.map((e) => e.location)).toEqual(["app.ts:1", "app.ts:2-3"]);
     }
+    expect(collectAssumedSafe(results).filter((e) => e.taskId === "slice:billing:correctness")).toHaveLength(2);
   });
 });
 

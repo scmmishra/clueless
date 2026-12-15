@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import {
+  AssumedSafeEntrySchema,
   CandidateGroupSchema,
   DedupeOutputSchema,
   DropReasonSchema,
   FindingSchema,
+  ReviewerOutputSchema,
   ReviewPlanModelSchema,
   SliceSchema,
   VerifierItemSchema,
@@ -39,6 +41,29 @@ describe("FindingSchema", () => {
   test("rejects a line range that ends before it starts", () => {
     const finding = { ...validFinding, lines: { start: 42, end: 10 } };
     expect(FindingSchema.safeParse(finding).success).toBe(false);
+  });
+});
+
+describe("AssumedSafeEntrySchema and ReviewerOutputSchema", () => {
+  const entry = {
+    area: "concurrency",
+    location: "src/cache.ts:10-20",
+    claim: "Two writes cannot corrupt the index.",
+    whyAssumedSafe: "Writes acquire the table lock first.",
+    wouldBreakIf: "A caller writes outside the lock.",
+  };
+
+  test("accepts valid assumedSafe entries and empty lists", () => {
+    expect(AssumedSafeEntrySchema.safeParse(entry).success).toBe(true);
+    expect(ReviewerOutputSchema.safeParse({ findings: [], assumedSafe: [] }).success).toBe(true);
+    expect(ReviewerOutputSchema.safeParse({ findings: [], assumedSafe: [entry] }).success).toBe(true);
+  });
+
+  test("rejects an assumedSafe entry with a missing or empty field", () => {
+    const { wouldBreakIf: _missing, ...withoutBreak } = entry;
+    expect(AssumedSafeEntrySchema.safeParse(withoutBreak).success).toBe(false);
+    expect(AssumedSafeEntrySchema.safeParse({ ...entry, claim: "" }).success).toBe(false);
+    expect(ReviewerOutputSchema.safeParse({ findings: [] }).success).toBe(false);
   });
 });
 

@@ -2,7 +2,14 @@ import { join } from "node:path";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { loadBasePrompt, loadOutputContract, loadReviewerPrompt, loadWritingRules, type ReviewerLens } from "../prompts.ts";
-import { ReviewerOutputSchema, type Finding, type ReviewerFinding, type ReviewPlan, type Slice } from "../schema.ts";
+import {
+  ReviewerOutputSchema,
+  type AssumedSafeEntry,
+  type Finding,
+  type ReviewerFinding,
+  type ReviewPlan,
+  type Slice,
+} from "../schema.ts";
 import { describeChange, describePlan, MAX_INLINE_DIFF_CHARS } from "./context.ts";
 import { checkLocation } from "./locations.ts";
 import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
@@ -109,11 +116,33 @@ export function lensRequest(task: ReviewTask): string {
 }
 
 export type LensResult =
-  | { taskId: string; reviewerId: LensId; sliceId?: string; status: "completed"; findings: Finding[] }
+  | {
+      taskId: string;
+      reviewerId: LensId;
+      sliceId?: string;
+      status: "completed";
+      findings: Finding[];
+      assumedSafe?: AssumedSafeEntry[];
+    }
   | { taskId: string; reviewerId: LensId; sliceId?: string; status: "failed"; error: string };
+
+export type LensAssumedSafeEntry = AssumedSafeEntry & { taskId: string; reviewerId: LensId; sliceId?: string };
 
 export function collectLensFindings(results: readonly LensResult[]): Finding[] {
   return results.flatMap((result) => (result.status === "completed" ? result.findings : []));
+}
+
+export function collectAssumedSafe(results: readonly LensResult[]): LensAssumedSafeEntry[] {
+  return results.flatMap((result) =>
+    result.status === "completed"
+      ? (result.assumedSafe ?? []).map((entry) => ({
+          ...entry,
+          taskId: result.taskId,
+          reviewerId: result.reviewerId,
+          ...(result.sliceId ? { sliceId: result.sliceId } : {}),
+        }))
+      : [],
+  );
 }
 
 // An empty pass on a reviewable branch needs a second blind pass to confirm the code is actually clean.
@@ -204,7 +233,7 @@ export function buildSecondLookPrompt(params: {
     ...filesToInspect.map((file) => `- ${file}`),
     "",
     "Read each of these files in full, along with any callers or helpers they touch, to make sure you did not miss a bug, broken contract, or edge case.",
-    "Return only additional findings you uncover now. Your findings from the first pass are already kept. Return an empty list if nothing new turns up.",
+    "Return only additional findings and `assumedSafe` entries for the files you inspect now. Your results from the first pass are already kept. Return empty lists if nothing new turns up.",
   ].join("\n");
 }
 
@@ -214,6 +243,13 @@ function mergePassFindings(first: readonly ReviewerFinding[], second: readonly R
     `${finding.file}:${finding.lines.start}-${finding.lines.end}:${finding.challengedDecision}`;
   const seen = new Set(first.map(key));
   return [...first, ...second.filter((finding) => !seen.has(key(finding)))];
+}
+
+function mergeAssumedSafe(first: readonly AssumedSafeEntry[], second: readonly AssumedSafeEntry[]): AssumedSafeEntry[] {
+  if (second.length === 0) return [...first];
+  const key = (entry: AssumedSafeEntry) => `${entry.location}:${entry.claim}`;
+  const seen = new Set(first.map(key));
+  return [...first, ...second.filter((entry) => !seen.has(key(entry)))];
 }
 
 function taskRef(task: ReviewTask) {
@@ -252,6 +288,7 @@ function lensTaskRunner(prepared: PreparedReview, diff: string) {
       extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS },
     });
     const combined = mergePassFindings(output.findings, followUpOutput?.findings ?? []);
+    const assumedSafe = mergeAssumedSafe(output.assumedSafe ?? [], followUpOutput?.assumedSafe ?? []);
     // Task ids are unique in a run, so finding ids are too, even when two slices run the same lens.
     const findings = await Promise.all(
       combined.map(async (reviewerFinding, index) => {
@@ -260,7 +297,7 @@ function lensTaskRunner(prepared: PreparedReview, diff: string) {
         return locationNote ? { ...finding, locationNote } : finding;
       }),
     );
-    return { ...taskRef(task), status: "completed", findings };
+    return { ...taskRef(task), status: "completed", findings, assumedSafe };
   };
 }
 
