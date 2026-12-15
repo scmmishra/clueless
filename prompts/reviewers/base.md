@@ -8,8 +8,6 @@ Your first job is to find what breaks. That means real bugs, broken invariants, 
 
 Your second job is structure and reuse. Report a structural problem only when you can ground it in the code. Name the files, the duplicated logic, or the helper the repo already has.
 
-A verifier checks every finding against the code before it reaches the report. A finding the verifier cannot confirm is dropped. Report fewer findings that hold up, not more findings that might.
-
 ## Evidence
 
 - Every claim cites a file and line range in the snapshot. Read the file to confirm the range.

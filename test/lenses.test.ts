@@ -8,6 +8,7 @@ import {
   buildReviewTasks,
   collectLensFindings,
   DEFAULT_LENS_CONCURRENCY,
+  FINDER_STANCE,
   LENS_EFFORT,
   LENSES,
   lensRequest,
@@ -165,10 +166,12 @@ describe("sharedV2ReviewPrompt", () => {
     expect(shared).toContain(`is in ${DIFF_PATH}. Read it first.`);
   });
 
-  test("is the same for every task and holds no lens prompt", () => {
+  test("is the same for every task and holds no lens prompt or finder stance", () => {
     const shared = sharedV2ReviewPrompt(prepared, reviewPlan, "+x\n");
     expect(sharedV2ReviewPrompt(prepared, reviewPlan, "+x\n")).toBe(shared);
     for (const lens of LENSES) expect(shared).not.toContain(loadReviewerPrompt(lens.id).split("\n")[0] ?? "");
+    expect(shared).not.toContain(FINDER_STANCE);
+    expect(shared.toLowerCase()).not.toContain("verifier");
   });
 
   test("works without a plan", () => {
@@ -206,6 +209,7 @@ describe("lensRequest", () => {
     const own = request.slice(loadReviewerPrompt("structure").length);
     expect(own).toContain("whole branch");
     expect(own).not.toContain("billing.ts");
+    expect(own).toContain(FINDER_STANCE);
   });
 });
 
