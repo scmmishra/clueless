@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { SONNET_MODEL } from "../src/agent.ts";
+import { FABLE_MODEL, SONNET_MODEL } from "../src/agent.ts";
 import { createProgram, recordSafely, type Recording, type ReviewOptions } from "../src/cli.ts";
 import type { ProgressView } from "../src/progress.ts";
 
@@ -55,12 +55,13 @@ describe("clueless review arguments", () => {
   });
 
   test("maps --model short names to model IDs and keeps full IDs", async () => {
+    expect((await parseReview(["--model", "fable"]))?.model).toBe(FABLE_MODEL);
     expect((await parseReview(["--model", "sonnet"]))?.model).toBe(SONNET_MODEL);
     expect((await parseReview(["--model", "claude-opus-5-5"]))?.model).toBe("claude-opus-5-5");
   });
 
   test("rejects an unknown --model", async () => {
-    await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow("Choose from opus, sonnet, haiku");
+    await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow("Choose from opus, fable, sonnet, haiku");
   });
 
   test("accepts each effort level in --reasoning", async () => {

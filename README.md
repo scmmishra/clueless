@@ -47,7 +47,7 @@ clueless review my-branch -o review.md
 - `--intent "<text>"` replaces the pull request description.
 - `--only correctness,contracts` runs a subset of lenses (`correctness`, `contracts`, `structure`).
 - `--include-low` shows verified low-priority findings that are hidden by default.
-- `--model sonnet` runs lenses and verifiers on another model (`opus`, `sonnet`, `haiku`, or a full model ID; default `opus`).
+- `--model sonnet` runs lenses and verifiers on another model (`opus`, `fable`, `sonnet`, `haiku`, or a full model ID; default `opus`).
 - `--reasoning high` sets lens and verifier effort (`low`, `medium`, `high`, `xhigh`, `max`; default `medium`).
 - `--concurrency 10` limits concurrent lens or verifier sessions (default `10`). Changes timing only.
 - `--fresh-intent` re-runs the plan step instead of reusing an earlier plan for the same commit and description.

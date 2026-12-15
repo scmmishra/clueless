@@ -5,6 +5,7 @@ import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { Command, InvalidArgumentError, Option } from "commander";
 import {
   DEFAULT_PROFILE,
+  FABLE_MODEL,
   HAIKU_MODEL,
   lowestEffort,
   OPUS_MODEL,
@@ -67,7 +68,12 @@ import type { PreparedReview } from "./pipeline/prepare.ts";
 const INTERRUPTED_EXIT_CODE = 130;
 // SIGHUP arrives when the terminal closes.
 const EXIT_SIGNALS = ["SIGINT", "SIGTERM", "SIGHUP"] as const;
-const MODEL_NAMES: Record<string, string> = { opus: OPUS_MODEL, sonnet: SONNET_MODEL, haiku: HAIKU_MODEL };
+const MODEL_NAMES: Record<string, string> = {
+  opus: OPUS_MODEL,
+  fable: FABLE_MODEL,
+  sonnet: SONNET_MODEL,
+  haiku: HAIKU_MODEL,
+};
 const EFFORT_LEVELS: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 // A nudge is never worth a long wait after the upgrade is done.
 const SKILL_CHECK_TIMEOUT_MS = 3000;
@@ -174,7 +180,11 @@ export function createProgram(
     .option("--keep-sessions", "keep each session's transcript in ~/.claude/projects, to see what the reviewers read")
     .option("--no-synthesis", "skip the synthesis step, which looks for larger problems behind several findings")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
-    .option("--model <model>", "reviewer model: opus, sonnet, haiku or a full model ID (default: opus)", parseModel)
+    .option(
+      "--model <model>",
+      `reviewer model: ${Object.keys(MODEL_NAMES).join(", ")} or a full model ID (default: opus)`,
+      parseModel,
+    )
     .option(
       "--reasoning <level>",
       `reviewer effort: ${EFFORT_LEVELS.join(", ")} (default: ${LENS_EFFORT})`,
