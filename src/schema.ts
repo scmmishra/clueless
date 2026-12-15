@@ -46,6 +46,9 @@ export const AssumedSafeEntrySchema = z.object({
 
 export const ReviewerOutputSchema = z.object({
   findings: z.array(ReviewerFindingSchema),
+});
+
+export const LedgerReviewerOutputSchema = ReviewerOutputSchema.extend({
   assumedSafe: z.array(AssumedSafeEntrySchema),
 });
 
@@ -159,6 +162,7 @@ export type Priority = z.infer<typeof PrioritySchema>;
 export type PullRequestRef = { number: number; url: string; headCommit: string };
 export type Finding = z.infer<typeof FindingSchema>;
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
+export type LedgerReviewerOutput = z.infer<typeof LedgerReviewerOutputSchema>;
 export type Level = z.infer<typeof LevelSchema>;
 // Clueless derives a group's level from its source findings, so no session writes it.
 export type CompiledGroup = z.infer<typeof CompiledGroupSchema> & { level: Level };

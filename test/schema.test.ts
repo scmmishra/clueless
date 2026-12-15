@@ -5,6 +5,7 @@ import {
   DedupeOutputSchema,
   DropReasonSchema,
   FindingSchema,
+  LedgerReviewerOutputSchema,
   ReviewerOutputSchema,
   ReviewPlanModelSchema,
   SliceSchema,
@@ -44,7 +45,7 @@ describe("FindingSchema", () => {
   });
 });
 
-describe("AssumedSafeEntrySchema and ReviewerOutputSchema", () => {
+describe("AssumedSafeEntrySchema and reviewer output schemas", () => {
   const entry = {
     area: "concurrency",
     location: "src/cache.ts:10-20",
@@ -53,17 +54,18 @@ describe("AssumedSafeEntrySchema and ReviewerOutputSchema", () => {
     wouldBreakIf: "A caller writes outside the lock.",
   };
 
-  test("accepts valid assumedSafe entries and empty lists", () => {
+  test("accepts valid assumedSafe entries on LedgerReviewerOutputSchema and findings-only on ReviewerOutputSchema", () => {
     expect(AssumedSafeEntrySchema.safeParse(entry).success).toBe(true);
-    expect(ReviewerOutputSchema.safeParse({ findings: [], assumedSafe: [] }).success).toBe(true);
-    expect(ReviewerOutputSchema.safeParse({ findings: [], assumedSafe: [entry] }).success).toBe(true);
+    expect(ReviewerOutputSchema.safeParse({ findings: [] }).success).toBe(true);
+    expect(LedgerReviewerOutputSchema.safeParse({ findings: [], assumedSafe: [] }).success).toBe(true);
+    expect(LedgerReviewerOutputSchema.safeParse({ findings: [], assumedSafe: [entry] }).success).toBe(true);
   });
 
   test("rejects an assumedSafe entry with a missing or empty field", () => {
     const { wouldBreakIf: _missing, ...withoutBreak } = entry;
     expect(AssumedSafeEntrySchema.safeParse(withoutBreak).success).toBe(false);
     expect(AssumedSafeEntrySchema.safeParse({ ...entry, claim: "" }).success).toBe(false);
-    expect(ReviewerOutputSchema.safeParse({ findings: [] }).success).toBe(false);
+    expect(LedgerReviewerOutputSchema.safeParse({ findings: [] }).success).toBe(false);
   });
 });
 

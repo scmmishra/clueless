@@ -12,6 +12,7 @@ import {
   countChangedLinesByFile,
   DEFAULT_LENS_CONCURRENCY,
   FINDER_STANCE,
+  LEDGER_STANCE,
   LENS_EFFORT,
   LENSES,
   lensRequest,
@@ -26,7 +27,7 @@ import {
 } from "../src/pipeline/lenses.ts";
 import { DIFF_PATH, type PreparedReview } from "../src/pipeline/prepare.ts";
 import { loadBasePrompt, loadReviewerPrompt } from "../src/prompts.ts";
-import type { Finding, ReviewerFinding, ReviewPlan, Slice } from "../src/schema.ts";
+import { LedgerReviewerOutputSchema, ReviewerOutputSchema, type Finding, type ReviewerFinding, type ReviewPlan, type Slice } from "../src/schema.ts";
 
 function slice(id: string, files: string[], contextFiles: string[] = []): Slice {
   return { id, name: `${id} name`, summary: `The ${id} slice.`, files, contextFiles };
@@ -85,11 +86,11 @@ beforeAll(async () => {
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
 describe("LENSES", () => {
-  test("has two slice lenses and one branch lens, at medium effort", () => {
-    expect(LENSES.map((lens) => [lens.id, lens.scope])).toEqual([
-      ["correctness", "slice"],
-      ["contracts", "slice"],
-      ["structure", "branch"],
+  test("has two slice lenses with assumedSafe ledger and one branch lens without it, at medium effort", () => {
+    expect(LENSES.map((lens) => [lens.id, lens.scope, lens.ledger])).toEqual([
+      ["correctness", "slice", true],
+      ["contracts", "slice", true],
+      ["structure", "branch", false],
     ]);
     expect(LENS_EFFORT).toBe("medium");
     expect(DEFAULT_LENS_CONCURRENCY).toBe(10);
@@ -186,6 +187,7 @@ describe("sharedV2ReviewPrompt", () => {
     expect(sharedV2ReviewPrompt(prepared, reviewPlan, "+x\n")).toBe(shared);
     for (const lens of LENSES) expect(shared).not.toContain(loadReviewerPrompt(lens.id).split("\n")[0] ?? "");
     expect(shared).not.toContain(FINDER_STANCE);
+    expect(shared).not.toContain(LEDGER_STANCE);
     expect(shared.toLowerCase()).not.toContain("verifier");
   });
 
@@ -207,6 +209,7 @@ describe("lensRequest", () => {
     expect(request).toContain("- billing.ts\n- invoice.ts");
     expect(request).toContain("- billing.test.ts");
     expect(request).toContain(".clueless/slices/billing.diff");
+    expect(request).toContain(LEDGER_STANCE);
   });
 
   test("a slice task without context files or a slice diff leaves them out", () => {
@@ -224,6 +227,7 @@ describe("lensRequest", () => {
     const own = request.slice(loadReviewerPrompt("structure").length);
     expect(own).toContain("whole branch");
     expect(own).not.toContain("billing.ts");
+    expect(own).not.toContain(LEDGER_STANCE);
     expect(own).toContain(FINDER_STANCE);
   });
 });
@@ -379,6 +383,7 @@ describe("runLenses", () => {
       const task = tasks.find((candidate) => candidate.id === input.name)!;
       expect(input.systemPrompt).toBe(sharedPrompt);
       expect(input.prompt).toBe(lensRequest(task));
+      expect<unknown>(input.schema).toBe(task.lens.ledger ? LedgerReviewerOutputSchema : ReviewerOutputSchema);
       expect(input.effort).toBe(LENS_EFFORT);
       expect(input.readableDir).toBe(folder);
       expect(input.alsoReadable).toEqual([join(folder, "base")]);

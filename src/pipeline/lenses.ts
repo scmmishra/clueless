@@ -3,6 +3,7 @@ import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { loadBasePrompt, loadOutputContract, loadReviewerPrompt, loadWritingRules, type ReviewerLens } from "../prompts.ts";
 import {
+  LedgerReviewerOutputSchema,
   ReviewerOutputSchema,
   type AssumedSafeEntry,
   type Finding,
@@ -18,13 +19,13 @@ import { describeSources, GIT_TOOLS, gitHistoryServer } from "./sources.ts";
 // Stage 2 of v2. Slice lenses run once per slice. Branch lenses run once, across every slice.
 export type LensScope = "slice" | "branch";
 export type LensId = ReviewerLens;
-export type Lens = { id: LensId; name: string; scope: LensScope };
+export type Lens = { id: LensId; name: string; scope: LensScope; ledger: boolean };
 
 // Each lens reads its prompt from prompts/reviewers/<id>.md.
 export const LENSES: readonly Lens[] = [
-  { id: "correctness", name: "Correctness & failure", scope: "slice" },
-  { id: "contracts", name: "Contracts, intent & efficiency", scope: "slice" },
-  { id: "structure", name: "Structure & reuse", scope: "branch" },
+  { id: "correctness", name: "Correctness & failure", scope: "slice", ledger: true },
+  { id: "contracts", name: "Contracts, intent & efficiency", scope: "slice", ledger: true },
+  { id: "structure", name: "Structure & reuse", scope: "branch", ledger: false },
 ];
 
 export const LENS_EFFORT: EffortLevel = "medium";
@@ -38,7 +39,10 @@ const BRANCH_GROUP = "Whole branch";
 // Placed in the user prompt after the shared cached system prompt so finders do not self-censor around the verifier,
 // while verify.ts keeps reusing the same cached prefix without inheriting this stance.
 export const FINDER_STANCE =
-  "Report every concrete bug, broken contract, or grounded issue you spot in the code. As you audit each file, build your `assumedSafe` ledger of concrete, falsifiable invariants for the paths you leave unflagged, covering state transitions, concurrency, validation, error and rollback paths, security boundaries, and contracts. Whenever checking `wouldBreakIf` reveals a condition the code can already reach, promote it into `findings` instead of `assumedSafe`. When a suspicion has real code evidence behind it, include it and state what you checked and what you assumed, rather than holding back a borderline call.";
+  "Report every concrete bug, broken contract, or grounded issue you spot in the code. When a suspicion has real code evidence behind it, include it and state what you checked and what you assumed, rather than holding back a borderline call.";
+
+export const LEDGER_STANCE =
+  "As you audit each file, build your `assumedSafe` ledger of concrete, falsifiable invariants for the paths you leave unflagged, covering state transitions, concurrency, validation, error and rollback paths, security boundaries, and contracts. Keep each field to one short sentence. Whenever checking `wouldBreakIf` reveals a condition the code can already reach, promote it into `findings` instead of `assumedSafe`.";
 
 // The lenses with these ids, in LENSES order. Throws on an unknown name.
 export function selectLenses(names: readonly string[]): Lens[] {
@@ -112,7 +116,14 @@ export function lensRequest(task: ReviewTask): string {
           : []),
       ]
     : ["Review the whole branch, across every slice. Use the change map and the diff in the system prompt."];
-  return [loadReviewerPrompt(task.lens.id).trimEnd(), "", ...scope, "", FINDER_STANCE].join("\n");
+  return [
+    loadReviewerPrompt(task.lens.id).trimEnd(),
+    "",
+    ...scope,
+    "",
+    ...(task.lens.ledger ? [LEDGER_STANCE, ""] : []),
+    FINDER_STANCE,
+  ].join("\n");
 }
 
 export type LensResult =
@@ -233,7 +244,9 @@ export function buildSecondLookPrompt(params: {
     ...filesToInspect.map((file) => `- ${file}`),
     "",
     "Read each of these files in full, along with any callers or helpers they touch, to make sure you did not miss a bug, broken contract, or edge case.",
-    "Return only additional findings and `assumedSafe` entries for the files you inspect now. Your results from the first pass are already kept. Return empty lists if nothing new turns up.",
+    task.lens.ledger
+      ? "Return only additional findings and `assumedSafe` entries for the files you inspect now. Your results from the first pass are already kept. Return empty lists if nothing new turns up."
+      : "Return only additional findings you uncover now. Your findings from the first pass are already kept. Return an empty list if nothing new turns up.",
   ].join("\n");
 }
 
@@ -263,13 +276,13 @@ function lensTaskRunner(prepared: PreparedReview, diff: string) {
     prepared.changedFiles.filter((file) => file.status === "deleted").map((file) => file.path),
   );
   return async (task: ReviewTask, session: LensSession): Promise<LensResult> => {
-    const { output, followUpOutput } = await runSession({
+    const baseSession = {
       name: task.id,
       systemPrompt: session.sharedPrompt,
       prompt: lensRequest(task),
       onFirstReply: session.onFirstReply,
       followUp: task.slice
-        ? (firstOutput, { openedFiles }) =>
+        ? (firstOutput: { findings: readonly ReviewerFinding[] }, { openedFiles }: { openedFiles: ReadonlySet<string> }) =>
             buildSecondLookPrompt({
               task,
               findingsCount: firstOutput.findings.length,
@@ -279,16 +292,23 @@ function lensTaskRunner(prepared: PreparedReview, diff: string) {
               diffInlined,
             })
         : undefined,
-      schema: ReviewerOutputSchema,
       effort: LENS_EFFORT,
       limits: LENS_LIMITS,
       profile: session.profile,
       readableDir: prepared.snapshot.dir,
       alsoReadable: [prepared.baseSnapshot.dir, ...prepared.dependencyDirs],
       extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS },
-    });
-    const combined = mergePassFindings(output.findings, followUpOutput?.findings ?? []);
-    const assumedSafe = mergeAssumedSafe(output.assumedSafe ?? [], followUpOutput?.assumedSafe ?? []);
+    };
+    let combined: ReviewerFinding[];
+    let assumedSafe: AssumedSafeEntry[] | undefined;
+    if (task.lens.ledger) {
+      const { output, followUpOutput } = await runSession({ ...baseSession, schema: LedgerReviewerOutputSchema });
+      combined = mergePassFindings(output.findings, followUpOutput?.findings ?? []);
+      assumedSafe = mergeAssumedSafe(output.assumedSafe ?? [], followUpOutput?.assumedSafe ?? []);
+    } else {
+      const { output, followUpOutput } = await runSession({ ...baseSession, schema: ReviewerOutputSchema });
+      combined = mergePassFindings(output.findings, followUpOutput?.findings ?? []);
+    }
     // Task ids are unique in a run, so finding ids are too, even when two slices run the same lens.
     const findings = await Promise.all(
       combined.map(async (reviewerFinding, index) => {
@@ -297,7 +317,7 @@ function lensTaskRunner(prepared: PreparedReview, diff: string) {
         return locationNote ? { ...finding, locationNote } : finding;
       }),
     );
-    return { ...taskRef(task), status: "completed", findings, assumedSafe };
+    return { ...taskRef(task), status: "completed", findings, ...(assumedSafe ? { assumedSafe } : {}) };
   };
 }
 
