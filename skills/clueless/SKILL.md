@@ -27,7 +27,7 @@ clueless review --pr <number> -o review.md
 
 - **Prefer `--pr` when a PR exists:** fetches current head/base from `origin` and uses the PR description as intent.
 - **Watch startup warnings:** without `--pr`, Clueless never fetches. If it warns the local base is stale, stop, fetch or use `--pr`, and re-run.
-- **Stick to defaults** (`opus`, `medium` effort). Only pass `--model sonnet` on small simple changes, and never pass `--reasoning`, `--only`, `--include-low`, `--concurrency`, `--fresh-intent`, `--no-synthesis`, or `--debug` unless the user asks by name.
+- **Stick to defaults** (`opus`, `medium` effort). Only pass `--model sonnet` on small simple changes, and never pass `--model fable`, `--reasoning`, `--only`, `--include-low`, `--concurrency`, `--fresh-intent`, `--no-synthesis`, or `--debug` unless the user asks by name.
 
 ### Writing `--intent`
 
