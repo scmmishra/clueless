@@ -180,8 +180,26 @@ describe("markdown report", () => {
     const markdown = renderReport(fullInput());
     expect(markdown).toContain("**Intent (from PR #42):** Cache account settings.");
     expect(markdown).toContain("**Slices:** Settings cache, Loader rename.");
-    expect(markdown).toContain("1 finding.");
+    expect(markdown).toContain("1 finding (incomplete review: 1 of 2 review tasks failed — see Limitations).");
     expect(markdown).toContain("Verified 3 candidates: 1 shown, 1 low hidden, 1 dropped (1 disproven).");
+  });
+
+  test("does not print a plain No findings when a lens task failed", () => {
+    const failedOnly: ReportInput = {
+      ...input([]),
+      lensResults: [
+        { taskId: "correctness", reviewerId: "correctness", status: "completed", findings: [] },
+        { taskId: "contracts", reviewerId: "contracts", status: "failed", error: "hit budget" },
+      ],
+    };
+    const markdown = renderReport(failedOnly);
+    expect(markdown).not.toContain("No findings.");
+    expect(markdown).toContain("No findings (incomplete review: 1 of 2 review tasks failed — see Limitations).");
+  });
+
+  test("prints plain finding count when every lens task completed", () => {
+    expect(report([group])).toContain("1 finding.");
+    expect(report([group])).not.toContain("incomplete review");
   });
 
   test("leaves out the slices with one slice and the verification summary with nothing checked", () => {
@@ -264,6 +282,7 @@ describe("yaml report", () => {
       merge_base: "ccccccc",
       changed_files: 1,
       commits: 0,
+      incomplete: { failed_tasks: 1, total_tasks: 2 },
       how_to_read: readingGuide({ unverified: 0 }).replaceAll("**", ""),
       intent: { source: "from PR #42", outcome: "Cache account settings." },
       slices: ["Settings cache", "Loader rename"],
@@ -325,6 +344,7 @@ describe("yaml report", () => {
   test("leaves out empty sections and the guide when there are no findings", () => {
     const yaml = parse(input([]));
     expect(yaml.findings).toEqual([]);
+    expect(yaml.incomplete).toBeUndefined();
     expect(yaml.how_to_read).toBeUndefined();
     expect(yaml.structure).toBeUndefined();
     expect(yaml.intent).toBeUndefined();

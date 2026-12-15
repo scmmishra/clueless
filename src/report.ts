@@ -66,7 +66,7 @@ export function renderReport(input: ReportInput): string {
     "",
     ...(plan ? [`**Intent (${planSource(plan)}):** ${plan.outcome}`, ""] : []),
     ...(plan && plan.slices.length > 1 ? [`**Slices:** ${plan.slices.map((slice) => slice.name).join(", ")}.`, ""] : []),
-    groups.length === 0 ? "No findings." : `${plural(groups.length, "finding")}.`,
+    assessmentLine(groups, input),
     "",
     ...(stats.checked + stats.unverified > 0 ? [verificationSummary(stats), ""] : []),
   ];
@@ -104,6 +104,7 @@ export function renderReportYaml(input: ReportInput): string {
   const items = input.synthesis?.items ?? [];
   const { plan } = input;
   const { stats } = input.verify;
+  const failedTasks = failedLensTasks(input);
   const report = {
     ...(input.runName ? { run: input.runName } : {}),
     branch: refs.currentBranch,
@@ -113,6 +114,7 @@ export function renderReportYaml(input: ReportInput): string {
     changed_files: prepared.changedFiles.length,
     commits: prepared.commits.length,
     ...(input.debug ? { debug: DEBUG_NOTICE.replaceAll("**", "") } : {}),
+    ...(failedTasks > 0 ? { incomplete: { failed_tasks: failedTasks, total_tasks: input.lensResults.length } } : {}),
     ...(groups.length > 0 ? { how_to_read: readingGuide(stats).replaceAll("**", "") } : {}),
     ...(plan ? { intent: { source: planSource(plan), outcome: plan.outcome } } : {}),
     ...(plan && plan.slices.length > 1 ? { slices: plan.slices.map((slice) => slice.name) } : {}),
@@ -142,6 +144,17 @@ export function renderReportYaml(input: ReportInput): string {
     },
   };
   return Bun.YAML.stringify(report, null, 2);
+}
+
+function failedLensTasks(input: ReportInput): number {
+  return input.lensResults.filter((result) => result.status === "failed").length;
+}
+
+function assessmentLine(groups: readonly VerifiedGroup[], input: ReportInput): string {
+  const base = groups.length === 0 ? "No findings" : plural(groups.length, "finding");
+  const failed = failedLensTasks(input);
+  if (failed === 0) return `${base}.`;
+  return `${base} (incomplete review: ${failed} of ${plural(input.lensResults.length, "review task")} failed — see Limitations).`;
 }
 
 function roundCost(usd: number): number {
