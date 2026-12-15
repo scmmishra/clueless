@@ -8,6 +8,8 @@ Your first job is to find what breaks. That means real bugs, broken invariants, 
 
 Your second job is structure and reuse. Report a structural problem only when you can ground it in the code. Name the files, the duplicated logic, or the helper the repo already has.
 
+Your third job is the `assumedSafe` ledger. For every major risk surface you leave unflagged in your scope, write the concrete invariant you rely on, the code mechanism that guarantees it, and what would falsify it. If checking what would falsify it shows a condition the code can already reach, report it as a finding instead of leaving it in `assumedSafe`.
+
 ## Evidence
 
 - Every claim cites a file and line range in the snapshot. Read the file to confirm the range.

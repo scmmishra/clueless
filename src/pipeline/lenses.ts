@@ -38,7 +38,7 @@ const BRANCH_GROUP = "Whole branch";
 // Placed in the user prompt after the shared cached system prompt so finders do not self-censor around the verifier,
 // while verify.ts keeps reusing the same cached prefix without inheriting this stance.
 export const FINDER_STANCE =
-  "Report every concrete bug, broken contract, or grounded issue you spot in the code. When a suspicion has real code evidence behind it, include it and state what you checked and what you assumed, rather than holding back a borderline call.";
+  "Report every concrete bug, broken contract, or grounded issue you spot in the code. As you audit each file, build your `assumedSafe` ledger of concrete, falsifiable invariants for the paths you leave unflagged, covering state transitions, concurrency, validation, error and rollback paths, security boundaries, and contracts. Whenever checking `wouldBreakIf` reveals a condition the code can already reach, promote it into `findings` instead of `assumedSafe`. When a suspicion has real code evidence behind it, include it and state what you checked and what you assumed, rather than holding back a borderline call.";
 
 // The lenses with these ids, in LENSES order. Throws on an unknown name.
 export function selectLenses(names: readonly string[]): Lens[] {
