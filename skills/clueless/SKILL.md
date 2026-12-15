@@ -5,7 +5,7 @@ description: Run Clueless to review a committed git branch or pull request, veri
 
 # Clueless
 
-Clueless reviews committed branches and pull requests for bugs, broken contracts, failure modes, efficiency traps, and grounded structure issues. It slices the branch for full file coverage, runs three lenses (`correctness`, `contracts` per slice; `structure` across the branch), deduplicates, and verifies each candidate against the codebase before reporting.
+Clueless reviews committed branches and pull requests for bugs, broken contracts, failure modes, efficiency traps, and grounded structure issues. It slices the branch for full file coverage, runs three lenses (`correctness` and `contracts` per slice, each recording an `assumedSafe` invariant ledger; `structure` across the branch), optionally runs a second-pass `--relay` reviewer against the ledger and quiet files, deduplicates, and verifies each candidate against the codebase before reporting.
 
 ## Before you run
 
@@ -14,6 +14,7 @@ Clueless reviews committed branches and pull requests for bugs, broken contracts
    - Small branch (a few files): ~100k–150k tokens, ~2 minutes.
    - Medium branch (~20–30 files): ~350k tokens, ~3–4 minutes.
    - Large branch (50+ files): ~1M–1.5M tokens, ~6–8 minutes.
+   - Adding `--relay <model>[:<effort>]` adds a second pass per slice (~2–5 extra minutes and extra tokens on the relay provider).
 3. **Check readiness.** Check `git status` for uncommitted changes (Clueless reviews committed code only) and look for obvious WIP signs, TODOs, or failing tests. Warn the user before running.
 
 ## Running it
@@ -23,11 +24,13 @@ Run from inside the repository, in the background (do not poll in a loop), writi
 ```sh
 clueless review <branch> -o review.md
 clueless review --pr <number> -o review.md
+clueless review --pr <number> --model opus:high --relay astra:high -o review.md
 ```
 
 - **Prefer `--pr` when a PR exists:** fetches current head/base from `origin` and uses the PR description as intent.
 - **Watch startup warnings:** without `--pr`, Clueless never fetches. If it warns the local base is stale, stop, fetch or use `--pr`, and re-run.
-- **Stick to defaults** (`opus`, `medium` effort). Only pass `--model sonnet` on small simple changes, and never pass `--model fable`, `--reasoning`, `--only`, `--include-low`, `--concurrency`, `--fresh-intent`, `--no-synthesis`, or `--debug` unless the user asks by name.
+- **Stick to defaults** (`opus`, `medium` effort). Only pass `--model sonnet` on small simple changes, and never pass `--relay`, other `--model` overrides, `--reasoning`, `--only`, `--include-low`, `--concurrency`, `--fresh-intent`, `--no-synthesis`, or `--debug` unless the user asks for them.
+- **Model and relay syntax:** `--model` and `--relay` accept `<model>[:<effort>]` with efforts `low`, `medium`, `high`, `xhigh`, `max` and aliases `opus`, `fable`, `sonnet`, `haiku` (Claude) or `astra`, `sol`, `terra`, `luna` (Codex, requires logged-in Codex CLI). When the user asks for a cross-model or relay review, default to `--model opus:high --relay astra:high` unless they specify other models. `--relay` requires `correctness` or `contracts` (cannot pair with `--only structure`).
 
 ### Writing `--intent`
 
