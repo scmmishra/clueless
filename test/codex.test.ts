@@ -156,7 +156,7 @@ describe("runCodexSession", () => {
 
     const result = await runCodexSession(
       {
-        name: "relay",
+        name: "correctness",
         systemPrompt: "sys prompt",
         prompt: "user prompt",
         schema: SimpleSchema,
@@ -203,7 +203,7 @@ describe("runCodexSession", () => {
     expect(seenParams[0]?.args).toContain("model_reasoning_effort=high");
     expect(seenParams[0]?.prompt).toBe("sys prompt\n\nuser prompt");
     expect(recordedStats).toMatchObject({
-      name: "relay",
+      name: "correctness",
       model: "gpt-6.3-astra",
       effort: "high",
       sessionId: "thr-1",
@@ -314,7 +314,7 @@ describe("runCodexSession", () => {
     await expect(
       runCodexSession(
         {
-          name: "relay",
+          name: "correctness",
           systemPrompt: "sys",
           prompt: "p",
           schema: SimpleSchema,
@@ -331,7 +331,7 @@ describe("runCodexSession", () => {
     await expect(
       runCodexSession(
         {
-          name: "relay",
+          name: "correctness",
           systemPrompt: "sys",
           prompt: "p",
           schema: SimpleSchema,
@@ -352,7 +352,7 @@ describe("runCodexSession", () => {
     await expect(
       runCodexSession(
         {
-          name: "relay",
+          name: "correctness",
           systemPrompt: "sys",
           prompt: "p",
           schema: SimpleSchema,
