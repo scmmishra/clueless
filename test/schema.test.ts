@@ -4,6 +4,7 @@ import {
   DedupeOutputSchema,
   DropReasonSchema,
   FindingSchema,
+  ReviewerOutputSchema,
   ReviewPlanModelSchema,
   SliceSchema,
   VerifierItemSchema,
@@ -39,6 +40,12 @@ describe("FindingSchema", () => {
   test("rejects a line range that ends before it starts", () => {
     const finding = { ...validFinding, lines: { start: 42, end: 10 } };
     expect(FindingSchema.safeParse(finding).success).toBe(false);
+  });
+});
+
+describe("ReviewerOutputSchema", () => {
+  test("accepts a findings array", () => {
+    expect(ReviewerOutputSchema.safeParse({ findings: [] }).success).toBe(true);
   });
 });
 

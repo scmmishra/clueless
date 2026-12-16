@@ -27,10 +27,10 @@ The skill is read from `main` on GitHub, so skill updates need no new release. U
 ## How it works
 
 1. **Snapshot.** Exports the branch and its merge base into read-only snapshots with the diff, and locates installed dependency sources on this machine.
-2. **Plan and slice.** Infers intent from the pull request or `--intent`, reads repo guidance files (`CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md`) as constraints, and groups every changed file into cohesive slices. Small branches get one slice. Large branches get several, each with its own slice diff so every file is read thoroughly.
-3. **Review.** Runs three lenses in parallel: `correctness` and `contracts` once per slice, plus `structure` once across the whole branch. Every lens can read the branch snapshot, the merge base, git history up to the reviewed commit, and installed dependency source.
-4. **Dedupe and verify.** Merges duplicate candidates across lenses and slices, then runs parallel read-only verifiers against the code, dependencies, and git history. Each verifier tries to disprove, narrow, or drop its candidates and assigns priority (`high`, `medium`, `low`). Low-priority findings are hidden from the default report.
-5. **Synthesize and report.** When three or more verified findings remain, a synthesis pass looks for a shared root cause behind them. Clueless then renders a Markdown or YAML report ordered by priority.
+2. **Plan and slice.** Uses fast per-family orchestration (`sonnet` on Claude runs, `sol` on Codex-only runs, `carbon` on Antigravity-only runs) to infer intent from the pull request or `--intent`, read repo guidance files (`CLAUDE.md`, `AGENTS.md`, `.github/copilot-instructions.md`, `CONTRIBUTING.md`) as constraints, and group every changed file into cohesive slices. Small branches get one slice. Large branches get several, each with its own slice diff so every file is read thoroughly.
+3. **Review.** Runs three lenses in parallel: `correctness` and `contracts` once per slice, plus `structure` once across the whole branch. With `--with`, secondary reviewer models run `correctness` and `contracts` per slice in parallel alongside the primary `--model`. Every lens can read the branch snapshot, the merge base, git history (on Claude sessions), and installed dependency source.
+4. **Dedupe and verify.** Merges duplicate candidates across lenses, slices, and models (`sonnet` on Claude runs, `sol` on Codex-only runs, `carbon` on Antigravity-only runs), then runs parallel read-only verifiers (`opus` medium on Claude runs, `astra` medium on Codex-only runs, `neon` medium on Antigravity-only runs) against the code, dependencies, and git history. Each verifier tries to disprove, narrow, or drop its candidates and assigns priority (`high`, `medium`, `low`). Low-priority findings are hidden from the default report.
+5. **Synthesize and report.** When three or more verified findings remain, a synthesis pass (`opus` medium on Claude runs, `astra` medium on Codex-only runs, `neon` medium on Antigravity-only runs) looks for a shared root cause behind them. Clueless then renders a Markdown or YAML report ordered by priority.
 
 ## Usage
 
@@ -40,15 +40,19 @@ Run it inside the repository you want to review:
 clueless review my-branch -o review.md
 ```
 
+`clueless help` explains how a review works, lists the commands, and tells a coding agent how to install the skill. `clueless help <command>` shows a command's options.
+
 - The base defaults to the remote's default branch. Pass another base as a second argument.
 - `--pr 123` reviews a pull request by fetching its head and base from `origin` and using its description as intent.
 - Without `--pr`, Clueless never fetches. It warns when your local base is behind its upstream, when the base was last fetched more than a day ago, and when uncommitted files are left out of the review.
+- `--plain` prints each step once, with no animation or colour, and prints the report as plain Markdown. Agents should pass it, because some run commands in a pseudo-terminal where every redraw lands in their output.
 - `-o <file>` writes the report to a file (`.yml` or `.yaml` for YAML, anything else for Markdown). Without `-o`, Markdown goes to stdout.
 - `--intent "<text>"` replaces the pull request description.
 - `--only correctness,contracts` runs a subset of lenses (`correctness`, `contracts`, `structure`).
 - `--include-low` shows verified low-priority findings that are hidden by default.
-- `--model sonnet` runs lenses and verifiers on another model (`opus`, `fable`, `sonnet`, `haiku`, or a full model ID; default `opus`).
-- `--reasoning high` sets lens and verifier effort (`low`, `medium`, `high`, `xhigh`, `max`; default `medium`).
+- `--model sonnet:high` sets the primary reviewer model and optional `:effort` (`opus`, `fable`, `sonnet`, `haiku`, `astra`, `sol`, `terra`, `luna`, `neon`, `carbon`, `hydrogen`, or a full model ID; default `opus`).
+- `--with astra:medium` runs one or more parallel secondary reviewers (comma-separated `<model>[:<effort>]` specs or repeated `--with` flags) on `correctness` and `contracts` per slice alongside `--model` (`--model` still runs `structure`). Cannot pair with `--only structure`.
+- `--reasoning high` sets reviewer effort for `--model` and `--with` when `:effort` is omitted (`low`, `medium`, `high`, `xhigh`, `max`; default `medium`). Plan/dedupe stay on `sonnet:medium` (or `sol:medium` for Codex-only, `carbon:medium` for Antigravity-only) and verify/synthesis stay on `opus:medium` (or `astra:medium` for Codex-only, `neon:medium` for Antigravity-only).
 - `--concurrency 10` limits concurrent lens or verifier sessions (default `10`). Changes timing only.
 - `--fresh-intent` re-runs the plan step instead of reusing an earlier plan for the same commit and description.
 - `--no-synthesis` skips the root-cause synthesis step.

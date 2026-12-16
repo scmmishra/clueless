@@ -2,11 +2,11 @@ import { styleText } from "node:util";
 import { skillAdvice, type AgentSkillState, type SkillStatus } from "./skill.ts";
 import type { UpdateStatus } from "./update-check.ts";
 
-// Nudges go to stderr, dimmed and indented, so they never mix with a report on stdout.
-export function writeNudge(lines: readonly string[]): void {
+// Nudges go to stderr, dimmed and indented, so they never mix with a report on stdout. plain leaves them undimmed.
+export function writeNudge(lines: readonly string[], options: { plain?: boolean } = {}): void {
   if (lines.length === 0) return;
   const text = lines.map((line) => `  ${line}`).join("\n");
-  process.stderr.write(`\n${styleText("dim", text, { stream: process.stderr })}\n`);
+  process.stderr.write(`\n${options.plain ? text : styleText("dim", text, { stream: process.stderr })}\n`);
 }
 
 // After an upgrade, agents without the skill are offered it too. After a review they are not, because a review is not

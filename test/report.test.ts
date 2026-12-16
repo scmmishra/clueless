@@ -128,11 +128,11 @@ function fullInput(): ReportInput {
       ],
     },
     sessions: [
-      { name: "plan", turns: 2, tokens: 1000, costUsd: 0.1 },
-      { name: "slice:cache:correctness", turns: 4, tokens: 2000, costUsd: 0.2 },
-      { name: "dedupe", turns: 1, tokens: 500, costUsd: 0.05 },
-      { name: "verify-1", turns: 3, tokens: 800, costUsd: 0.1 },
-      { name: "verify-2", turns: 3, tokens: 800, costUsd: 0.05 },
+      { name: "plan", turns: 2, tokens: 1000, costUsd: 0.1, model: "claude-opus-5-5", priced: true },
+      { name: "slice:cache:correctness", turns: 4, tokens: 2000, costUsd: 0.2, model: "claude-opus-5-5", priced: true },
+      { name: "dedupe", turns: 1, tokens: 500, costUsd: 0.05, model: "claude-opus-5-5", priced: true },
+      { name: "verify-1", turns: 3, tokens: 800, costUsd: 0.1, model: "claude-opus-5-5", priced: true },
+      { name: "verify-2", turns: 3, tokens: 800, costUsd: 0.05, model: "claude-opus-5-5", priced: true },
     ],
     reviewerSetup: "claude-opus-5-5 · medium effort",
   };
@@ -147,13 +147,20 @@ describe("report", () => {
     expect(readingGuide({ unverified: 0 })).not.toContain("judgement");
   });
 
-  test("does not claim every finding was checked when a verifier failed", () => {
+  test("does not claim every finding was checked when a verifier failed, and warns prominently", () => {
     expect(readingGuide({ unverified: 0 })).toContain("A verifier checked each finding against the code.");
     const unverified = { ...group, verdict: "unverified" as const, verificationNote: "Kept unverified because its verification session failed." };
     const markdown = report([unverified, hiddenLow]);
+    expect(markdown).toContain("**Warning: 1 candidate could not be verified — see Limitations.**");
+    expect(markdown).toContain("1 finding (incomplete review: 1 candidate unverified — see Limitations).");
     expect(markdown).toContain("except the ones kept unverified");
     expect(markdown).toContain("**Not verified:** Kept unverified");
     expect(markdown).toContain("Verified 1 candidate: 0 shown, 1 low hidden. 1 candidate kept unverified.");
+
+    const allUnverifiedMarkdown = report([unverified]);
+    expect(allUnverifiedMarkdown).toContain(
+      "**Warning: verification failed for all 1 candidate. Findings below are raw, unverified candidates — see Limitations.**",
+    );
   });
 
   test("names the run in the header, so a saved report says which run to label", () => {
@@ -249,11 +256,11 @@ describe("markdown report", () => {
       ...fullInput(),
       verify: { ...fullInput().verify, errors: ["verify-recheck-2: timed out"] },
       sessions: [
-        { name: "verify-recheck-10", turns: 1, tokens: 100, costUsd: 0.01 },
-        { name: "verify-10", turns: 1, tokens: 100, costUsd: 0.01 },
-        { name: "verify-recheck-1", turns: 1, tokens: 100, costUsd: 0.01 },
-        { name: "verify-2", turns: 1, tokens: 100, costUsd: 0.01 },
-        { name: "verify-1", turns: 1, tokens: 100, costUsd: 0.01 },
+        { name: "verify-recheck-10", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
+        { name: "verify-10", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
+        { name: "verify-recheck-1", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
+        { name: "verify-2", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
+        { name: "verify-1", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
       ],
     });
     expect(markdown).toContain(
@@ -351,6 +358,25 @@ describe("yaml report", () => {
     expect(yaml.slices).toBeUndefined();
     expect(yaml.verification).toBeUndefined();
     expect(yaml.limitations).toEqual([]);
+  });
+
+  test("records unverified_candidates in incomplete when verifiers fail", () => {
+    const unverified = {
+      ...group,
+      verdict: "unverified" as const,
+      verificationNote: "Kept unverified because its verification session failed.",
+    };
+    const yaml = parse(input([unverified]));
+    expect(yaml.incomplete).toEqual({ unverified_candidates: 1 });
+
+    const combined = parse({
+      ...input([unverified]),
+      lensResults: [
+        { taskId: "correctness", reviewerId: "correctness", status: "completed", findings: [finding] },
+        { taskId: "contracts", reviewerId: "contracts", status: "failed", error: "timed out" },
+      ],
+    });
+    expect(combined.incomplete).toEqual({ failed_tasks: 1, total_tasks: 2, unverified_candidates: 1 });
   });
 });
 

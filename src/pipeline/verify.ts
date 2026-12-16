@@ -1,4 +1,5 @@
-import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
+import { DEFAULT_PROFILE, providerForModel, runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
+import { providerMetadata } from "../models.ts";
 import { loadVerifyPrompt, loadWritingRules } from "../prompts.ts";
 import {
   LEVEL_ORDER,
@@ -10,7 +11,6 @@ import {
   type VerifiedGroup,
   type VerifierItem,
 } from "../schema.ts";
-import { mapWithConcurrency } from "./lenses.ts";
 import type { PreparedReview } from "./prepare.ts";
 import { GIT_TOOLS, gitHistoryServer } from "./sources.ts";
 
@@ -19,7 +19,7 @@ export const VERIFY_RECHECK_PREFIX = "verify-recheck";
 // Drop reasons that rely on judgement rather than hard disproof, so a blind second verifier rechecks them.
 export const RECHECK_DROP_REASONS: ReadonlySet<DropReason> = new Set(["speculative", "rare_or_guarded"]);
 // Up to this many candidates, each gets its own verifier, so one hard candidate cannot crowd out another.
-export const SINGLE_CANDIDATE_THRESHOLD = 12;
+export const SINGLE_CANDIDATE_THRESHOLD = 30;
 export const DEFAULT_VERIFY_BATCH_SIZE = 3;
 export const DEFAULT_VERIFY_CONCURRENCY = 10;
 const VERIFY_LIMITS: SessionLimits = { maxTurns: 30, maxBudgetUsd: 3, timeoutMs: 15 * 60_000 };
@@ -51,8 +51,8 @@ export type VerifyOptions = {
   onBatchStart?: (batch: VerifyBatch) => void;
   // kept counts candidates without a drop verdict, so a failed batch keeps all of its candidates.
   onBatchEnd?: (batch: VerifyBatch, summary: { kept: number; verdicts: VerifierItem[]; error?: string }) => void;
-  // Called before blind recheck batches run, when pass 1 dropped eligible candidates.
-  onRecheckStart?: (batches: readonly VerifyBatch[]) => void;
+  // Called immediately when a pass 1 drop queues a blind recheck batch.
+  onRecheckQueued?: (batch: VerifyBatch) => void;
   // Replaces the verifier session. Tests use it.
   runBatch?: (batch: VerifyBatch) => Promise<VerifierItem[]>;
 };
@@ -219,7 +219,14 @@ export async function verifyCandidates(
 ): Promise<VerifyResult> {
   if (candidates.length === 0) return { groups: [], stats: verifyStats([]), errors: [] };
 
+  const limit = options.concurrency ?? DEFAULT_VERIFY_CONCURRENCY;
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new RangeError(`concurrency must be a positive integer, got ${limit}`);
+  }
+
   const findingsById = new Map(findings.map((finding) => [finding.id, finding]));
+  const model = (options.profile ?? DEFAULT_PROFILE).model;
+  const supportsMcpTools = providerMetadata(providerForModel(model)).supportsMcpTools;
   const runBatch =
     options.runBatch ??
     (async (batch: VerifyBatch) => {
@@ -233,13 +240,27 @@ export async function verifyCandidates(
         profile: options.profile,
         readableDir: prepared.snapshot.dir,
         alsoReadable: [prepared.baseSnapshot.dir, ...prepared.dependencyDirs],
-        extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS },
+        ...(supportsMcpTools
+          ? { extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS } }
+          : {}),
       });
       return output.verdicts;
     });
 
-  const runBatches = (batches: readonly VerifyBatch[]) =>
-    mapWithConcurrency(batches, options.concurrency ?? DEFAULT_VERIFY_CONCURRENCY, async (batch) => {
+  const queue: { batch: VerifyBatch; isRecheck: boolean }[] = batchCandidates(candidates, findingsById).map((batch) => ({
+    batch,
+    isRecheck: false,
+  }));
+  const finalVerdicts = new Map<string, VerifierItem>();
+  const failedCandidateIds = new Set<string>();
+  const errors: string[] = [];
+  let nextRecheckIndex = 1;
+
+  await new Promise<void>((resolveAll) => {
+    let active = 0;
+
+    const launch = async (item: { batch: VerifyBatch; isRecheck: boolean }) => {
+      const { batch, isRecheck } = item;
       options.onBatchStart?.(batch);
       const ids = new Set(batch.candidates.map((candidate) => candidate.id));
       try {
@@ -251,41 +272,51 @@ export async function verifyCandidates(
         const verdicts = [...own.values()];
         const dropped = verdicts.filter((verdict) => verdict.verdict === "drop").length;
         options.onBatchEnd?.(batch, { kept: ids.size - dropped, verdicts });
-        return { batch, verdicts };
+
+        if (!isRecheck) {
+          for (const verdict of verdicts) {
+            if (!finalVerdicts.has(verdict.candidateId)) finalVerdicts.set(verdict.candidateId, verdict);
+          }
+          for (const candidate of batch.candidates) {
+            const verdict = own.get(candidate.id);
+            if (verdict !== undefined && shouldRecheckDrop(candidate, verdict, findingsById)) {
+              const recheckBatch: VerifyBatch = {
+                id: `${VERIFY_RECHECK_PREFIX}-${nextRecheckIndex++}`,
+                candidates: [candidate],
+              };
+              options.onRecheckQueued?.(recheckBatch);
+              queue.push({ batch: recheckBatch, isRecheck: true });
+            }
+          }
+        } else {
+          // A candidate stays dropped only if both verifiers drop it. If the recheck omits it, pass 1's drop stands.
+          for (const verdict of verdicts) {
+            finalVerdicts.set(verdict.candidateId, verdict);
+          }
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         options.onBatchEnd?.(batch, { kept: ids.size, verdicts: [], error: message });
-        return { batch, verdicts: [], error: message };
+        errors.push(`${batch.id}: ${message}`);
+        if (!isRecheck) {
+          for (const candidate of batch.candidates) failedCandidateIds.add(candidate.id);
+        }
       }
-    });
+      active--;
+      pump();
+      if (active === 0 && queue.length === 0) resolveAll();
+    };
 
-  const batches = batchCandidates(candidates, findingsById);
-  const pass1Results = await runBatches(batches);
-  const finalVerdicts = new Map<string, VerifierItem>();
-  for (const verdict of pass1Results.flatMap((result) => result.verdicts)) {
-    if (!finalVerdicts.has(verdict.candidateId)) finalVerdicts.set(verdict.candidateId, verdict);
-  }
+    const pump = () => {
+      while (active < limit && queue.length > 0) {
+        const item = queue.shift() as { batch: VerifyBatch; isRecheck: boolean };
+        active++;
+        void launch(item);
+      }
+    };
 
-  const failedPass1 = pass1Results.filter((result) => result.error !== undefined);
-  const failedCandidateIds = new Set(failedPass1.flatMap((result) => result.batch.candidates.map((candidate) => candidate.id)));
-  const errors = failedPass1.map((result) => `${result.batch.id}: ${result.error}`);
-
-  const toRecheck = candidates.filter((candidate) => {
-    const verdict = finalVerdicts.get(candidate.id);
-    return verdict !== undefined && shouldRecheckDrop(candidate, verdict, findingsById);
+    pump();
   });
-  if (toRecheck.length > 0) {
-    const recheckBatches = batchCandidates(toRecheck, findingsById, DEFAULT_VERIFY_BATCH_SIZE, VERIFY_RECHECK_PREFIX);
-    options.onRecheckStart?.(recheckBatches);
-    const recheckResults = await runBatches(recheckBatches);
-    for (const result of recheckResults) {
-      if (result.error !== undefined) errors.push(`${result.batch.id}: ${result.error}`);
-      // A candidate stays dropped only if both verifiers drop it. If the recheck fails or omits it, pass 1's drop stands.
-      for (const verdict of result.verdicts) {
-        finalVerdicts.set(verdict.candidateId, verdict);
-      }
-    }
-  }
 
   const groups = applyVerdicts(candidates, [...finalVerdicts.values()], { includeLow: options.includeLow, failedCandidateIds });
   return { groups, stats: verifyStats(groups), errors };

@@ -81,19 +81,28 @@ describe("batchCandidates", () => {
   });
 
   test("above the threshold, batches candidates by primary file and packs the rest", () => {
-    // c1, c3, c5, c7 share a.ts. c2, c4 share b.ts. c6 and c8..c13 each have their own file.
-    const files = ["a.ts", "b.ts", "a.ts", "b.ts", "a.ts", "c.ts", "a.ts", "d.ts", "e.ts", "f.ts", "g.ts", "h.ts", "i.ts"];
+    expect(SINGLE_CANDIDATE_THRESHOLD).toBe(30);
+    // c1, c3, c5, c7 share a.ts. c2, c4 share b.ts. c6 and c8..c31 each have their own file.
+    const files = [
+      "a.ts",
+      "b.ts",
+      "a.ts",
+      "b.ts",
+      "a.ts",
+      "c.ts",
+      "a.ts",
+      ...Array.from({ length: SINGLE_CANDIDATE_THRESHOLD + 1 - 7 }, (_, i) => `u${i + 1}.ts`),
+    ];
     const { candidates, findingsById } = fixture(files);
     const batches = batchCandidates(candidates, findingsById);
-    expect(ids(batches)).toEqual([
+    expect(ids(batches).slice(0, 3)).toEqual([
       ["c1", "c3", "c5"],
       ["c2", "c4"],
       // The fourth a.ts candidate is left alone after the split, so it joins the singletons.
       ["c7", "c6", "c8"],
-      ["c9", "c10", "c11"],
-      ["c12", "c13"],
     ]);
-    expect(batches.map((batch) => batch.id)).toEqual(["verify-1", "verify-2", "verify-3", "verify-4", "verify-5"]);
+    expect(batches.slice(0, 3).map((batch) => batch.id)).toEqual(["verify-1", "verify-2", "verify-3"]);
+    expect(batches.flatMap((batch) => batch.candidates)).toHaveLength(files.length);
   });
 
   test("uses the first source finding's file and honours the batch size", () => {
@@ -382,12 +391,12 @@ describe("verifyCandidates", () => {
       candidate("c3", ["c3-f"]), // 1 lens, dropped as rare_or_guarded -> recheck
       candidate("c4", ["c4-f"]), // 1 lens, dropped as disproven -> no recheck
     ];
-    const recheckStarted: string[][] = [];
+    const recheckQueued: string[] = [];
     const seenBatches: string[] = [];
 
     const result = await verifyCandidates(prepared, candidates, findings, {
       sharedPrompt: "shared",
-      onRecheckStart: (batches) => recheckStarted.push(batches.map((b) => b.id)),
+      onRecheckQueued: (batch) => recheckQueued.push(batch.id),
       runBatch: async (batch) => {
         seenBatches.push(batch.id);
         if (!batch.id.startsWith("verify-recheck-")) {
@@ -407,7 +416,7 @@ describe("verifyCandidates", () => {
       },
     });
 
-    expect(recheckStarted).toEqual([["verify-recheck-1", "verify-recheck-2", "verify-recheck-3"]]);
+    expect(recheckQueued).toEqual(["verify-recheck-1", "verify-recheck-2", "verify-recheck-3"]);
     expect(seenBatches).toEqual([
       "verify-1",
       "verify-2",
@@ -444,6 +453,53 @@ describe("verifyCandidates", () => {
     });
     expect(result.groups[0]).toMatchObject({ id: "c1", verdict: "drop", dropReason: "speculative", shown: false });
     expect(result.errors).toEqual(["verify-recheck-1: recheck timed out"]);
+  });
+
+  test("streams rechecks immediately while slower pass 1 batches are still running, respecting concurrency", async () => {
+    const { candidates, findingsById } = fixture(["a.ts", "b.ts"]);
+    const slowPass1Gate = Promise.withResolvers<void>();
+    const recheckFinished = Promise.withResolvers<void>();
+    const events: string[] = [];
+    let running = 0;
+    let maxRunning = 0;
+
+    const verifyPromise = verifyCandidates(prepared, candidates, [...findingsById.values()], {
+      sharedPrompt: "shared",
+      concurrency: 2,
+      runBatch: async (batch) => {
+        running++;
+        maxRunning = Math.max(maxRunning, running);
+        events.push(`start ${batch.id}`);
+        try {
+          if (batch.id === "verify-1") {
+            events.push(`end ${batch.id}`);
+            return [drop("c1", "speculative")];
+          }
+          if (batch.id === "verify-2") {
+            await slowPass1Gate.promise;
+            events.push(`end ${batch.id}`);
+            return [keep("c2", "high")];
+          }
+          events.push(`end ${batch.id}`);
+          return [keep("c1", "medium")];
+        } finally {
+          running--;
+          if (batch.id === "verify-recheck-1") recheckFinished.resolve();
+        }
+      },
+    });
+
+    await recheckFinished.promise;
+    expect(events.indexOf("end verify-recheck-1")).toBeGreaterThan(-1);
+    expect(events.indexOf("end verify-2")).toBe(-1);
+    slowPass1Gate.resolve();
+
+    const result = await verifyPromise;
+    expect(maxRunning).toBeLessThanOrEqual(2);
+    expect(events.indexOf("end verify-recheck-1")).toBeLessThan(events.indexOf("end verify-2"));
+    const byId = new Map(result.groups.map((g) => [g.id, g]));
+    expect(byId.get("c1")).toMatchObject({ verdict: "keep", priority: "medium" });
+    expect(byId.get("c2")).toMatchObject({ verdict: "keep", priority: "high" });
   });
 });
 

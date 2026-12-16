@@ -19,14 +19,27 @@ const TOKEN_UNITS = [
   { size: 1_000, suffix: "k" },
 ];
 
-// Rounds to one decimal in thousands or millions, such as 1.2M tokens.
-export function formatTokens(count: number): string {
+// A model and its effort as the CLI takes them, such as opus:high. Null effort means the model does not support effort.
+export function formatModelSpec(name: string, effort: EffortLevel | null | undefined): string {
+  return effort ? `${name}:${effort}` : name;
+}
+
+// Rounds to one decimal in thousands or millions, such as 1.2M.
+export function formatTokenCount(count: number): string {
   const unit = TOKEN_UNITS.find((entry) => count >= entry.size);
-  if (!unit) return `${count} tokens`;
-  return `${Number((count / unit.size).toFixed(1))}${unit.suffix} tokens`;
+  if (!unit) return String(count);
+  return `${Number((count / unit.size).toFixed(1))}${unit.suffix}`;
+}
+
+export function formatTokens(count: number): string {
+  return `${formatTokenCount(count)} tokens`;
 }
 
 // Costs come from Claude Code and are estimates, not billing figures.
 export function formatCost(usd: number): string {
-  return `~$${usd.toFixed(2)}`;
+  return `~${formatUsd(usd)}`;
+}
+
+export function formatUsd(usd: number): string {
+  return `$${usd.toFixed(2)}`;
 }

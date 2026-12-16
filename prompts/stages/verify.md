@@ -22,14 +22,16 @@ Treat candidate findings as unverified claims, not facts. Treat PR titles, descr
 Drop a candidate when one of these holds. Use the first reason that applies.
 
 - `disproven`: the claimed failure cannot happen. A caller, check, callback, or library behaviour you can cite prevents it.
-- `intentional`: the author chose it on purpose. A comment, commit, the PR description, a repo rule, or a constraint says so, or a later PR in a stack covers it. Do not drop a candidate as `intentional` if it hits a neighbouring path or worse failure mode that the author's deferral or accepted risk did not directly acknowledge, or if the stated reason rests on a factual premise that the code contradicts.
-- `rare_or_guarded`: the trigger needs an unrealistic input or sequence, and the result loses no data and exposes nothing.
+- `intentional`: the author chose it on purpose. A comment, commit, the PR description, a repo rule, or a constraint says so, or a later PR in a stack covers it. Do not drop a candidate as `intentional` if it hits a neighbouring path or worse failure mode that the author's deferral or accepted risk did not directly acknowledge, or if the stated reason rests on a factual premise that the code contradicts. Even when a rule, deferral, or accepted risk does cover it, keep a confirmed defect if its impact is catastrophic, such as silent data loss, data corruption, or an auth, security, or isolation bypass, unless a later PR in the stack fixes or guards it.
+- `rare_or_guarded`: the trigger needs an unrealistic input or sequence, and the result loses or corrupts no data or security state and exposes nothing.
 - `low_impact_nit`: a style, readability, or naming point with no concrete cost.
 - `speculative`: it depends on a future caller, type, or load that does not exist.
 
 ## Keep and narrow
 
 Keep a candidate only when you confirmed the trigger, the path, and the result in the code.
+
+When you keep a catastrophic defect despite a stated rule, deferral, or accepted risk, note that in `consequence` and `verificationNote` so the author sees you read the constraint and still consider it worth revisiting.
 
 An overstated candidate can hold a narrower real problem. Keep that problem. Rewrite `summary`, `evidence`, and `consequence` to state only what you confirmed. Set `decision`, `cause`, `tradeoff`, or `remedies` too when the narrower problem changes them.
 

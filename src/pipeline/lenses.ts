@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
-import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
+import { DEFAULT_PROFILE, providerForModel, runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
+import { providerMetadata, shortModelLabel } from "../models.ts";
 import { loadBasePrompt, loadOutputContract, loadReviewerPrompt, loadWritingRules, type ReviewerLens } from "../prompts.ts";
 import { ReviewerOutputSchema, type Finding, type ReviewerFinding, type ReviewPlan, type Slice } from "../schema.ts";
 import { describeChange, describePlan, MAX_INLINE_DIFF_CHARS } from "./context.ts";
@@ -11,7 +12,10 @@ import { describeSources, GIT_TOOLS, gitHistoryServer } from "./sources.ts";
 // Stage 2 of v2. Slice lenses run once per slice. Branch lenses run once, across every slice.
 export type LensScope = "slice" | "branch";
 export type LensId = ReviewerLens;
+export type ReviewerId = string;
 export type Lens = { id: LensId; name: string; scope: LensScope };
+export type ReviewerRole = "primary" | "secondary";
+export type ReviewerSpec = { tag: string; role: ReviewerRole; profile: SessionProfile };
 
 // Each lens reads its prompt from prompts/reviewers/<id>.md.
 export const LENSES: readonly Lens[] = [
@@ -42,33 +46,116 @@ export function selectLenses(names: readonly string[]): Lens[] {
   return LENSES.filter((lens) => names.includes(lens.id));
 }
 
+export function buildReviewerSpecs(
+  primary: SessionProfile,
+  secondaries: readonly SessionProfile[] = [],
+): ReviewerSpec[] {
+  const used = new Map<string, number>();
+  const nextTag = (model: string): string => {
+    const base = shortModelLabel(model);
+    const count = (used.get(base) ?? 0) + 1;
+    used.set(base, count);
+    if (count === 1) return base;
+    let suffix = count;
+    while (used.has(`${base}-${suffix}`)) suffix++;
+    const tag = `${base}-${suffix}`;
+    used.set(tag, 1);
+    return tag;
+  };
+  return [
+    { tag: nextTag(primary.model), role: "primary", profile: primary },
+    ...secondaries.map((profile): ReviewerSpec => ({ tag: nextTag(profile.model), role: "secondary", profile })),
+  ];
+}
+
 // One review session. Slice tasks carry their slice, and their slice diff when the branch has several slices.
-export type ReviewTask = { id: string; label: string; group: string; lens: Lens; slice?: Slice; diffPath?: string };
+export type ReviewTask = {
+  id: string;
+  label: string;
+  group: string;
+  lens: Lens;
+  reviewerId: ReviewerId;
+  // The tag of the reviewer that runs the task, such as opus. Absent when the caller passes no reviewers.
+  reviewerTag?: string;
+  profile?: SessionProfile;
+  slice?: Slice;
+  diffPath?: string;
+};
 
 export function buildReviewTasks(
   plan: ReviewPlan,
-  options: { lenses?: readonly Lens[]; sliceDiffs?: ReadonlyMap<string, string>; idPrefix?: string } = {},
+  options: {
+    lenses?: readonly Lens[];
+    sliceDiffs?: ReadonlyMap<string, string>;
+    idPrefix?: string;
+    reviewers?: readonly ReviewerSpec[];
+  } = {},
 ): ReviewTask[] {
   if (plan.slices.length === 0) return [];
   const lenses = options.lenses ?? LENSES;
   const prefix = options.idPrefix ?? "";
   // With one slice, the slice is the branch, so ids and groups need no slice name.
   const single = plan.slices.length === 1;
-  const sliceTasks = plan.slices.flatMap((slice) =>
-    lenses
-      .filter((lens) => lens.scope === "slice")
-      .map((lens) => ({
+  const sliceLenses = lenses.filter((lens) => lens.scope === "slice");
+  const branchLenses = lenses.filter((lens) => lens.scope === "branch");
+  const reviewers = options.reviewers;
+
+  if (!reviewers || reviewers.length <= 1) {
+    const profile = reviewers?.[0]?.profile;
+    const reviewerTag = reviewers?.[0]?.tag;
+    const sliceTasks = plan.slices.flatMap((slice) =>
+      sliceLenses.map((lens) => ({
         id: `${prefix}${single ? lens.id : `slice:${slice.id}:${lens.id}`}`,
         label: lens.id,
         group: single ? SINGLE_SLICE_GROUP : slice.name,
         lens,
+        reviewerId: lens.id,
+        ...(profile ? { profile } : {}),
+        ...(reviewerTag ? { reviewerTag } : {}),
         slice,
         diffPath: options.sliceDiffs?.get(slice.id),
       })),
+    );
+    const branchTasks = branchLenses.map((lens) => ({
+      id: `${prefix}${lens.id}`,
+      label: lens.id,
+      group: BRANCH_GROUP,
+      lens,
+      reviewerId: lens.id,
+      ...(profile ? { profile } : {}),
+      ...(reviewerTag ? { reviewerTag } : {}),
+    }));
+    return [...sliceTasks, ...branchTasks];
+  }
+
+  const sliceTasks = plan.slices.flatMap((slice) =>
+    reviewers.flatMap((reviewer) =>
+      sliceLenses.map((lens) => ({
+        id: `${prefix}${single ? `${reviewer.tag}:${lens.id}` : `slice:${slice.id}:${reviewer.tag}:${lens.id}`}`,
+        label: lens.id,
+        group: single ? SINGLE_SLICE_GROUP : slice.name,
+        lens,
+        reviewerId: `${reviewer.tag}/${lens.id}`,
+        reviewerTag: reviewer.tag,
+        profile: reviewer.profile,
+        slice,
+        diffPath: options.sliceDiffs?.get(slice.id),
+      })),
+    ),
   );
-  const branchTasks = lenses
-    .filter((lens) => lens.scope === "branch")
-    .map((lens) => ({ id: `${prefix}${lens.id}`, label: lens.id, group: BRANCH_GROUP, lens }));
+  const branchTasks = reviewers
+    .filter((reviewer) => reviewer.role === "primary")
+    .flatMap((reviewer) =>
+      branchLenses.map((lens) => ({
+        id: `${prefix}${reviewer.tag}:${lens.id}`,
+        label: lens.id,
+        group: BRANCH_GROUP,
+        lens,
+        reviewerId: `${reviewer.tag}/${lens.id}`,
+        reviewerTag: reviewer.tag,
+        profile: reviewer.profile,
+      })),
+    );
   return [...sliceTasks, ...branchTasks];
 }
 
@@ -105,12 +192,24 @@ export function lensRequest(task: ReviewTask): string {
           : []),
       ]
     : ["Review the whole branch, across every slice. Use the change map and the diff in the system prompt."];
-  return [loadReviewerPrompt(task.lens.id).trimEnd(), "", ...scope, "", FINDER_STANCE].join("\n");
+  return [
+    loadReviewerPrompt(task.lens.id).trimEnd(),
+    "",
+    ...scope,
+    "",
+    FINDER_STANCE,
+  ].join("\n");
 }
 
 export type LensResult =
-  | { taskId: string; reviewerId: LensId; sliceId?: string; status: "completed"; findings: Finding[] }
-  | { taskId: string; reviewerId: LensId; sliceId?: string; status: "failed"; error: string };
+  | {
+      taskId: string;
+      reviewerId: ReviewerId;
+      sliceId?: string;
+      status: "completed";
+      findings: Finding[];
+    }
+  | { taskId: string; reviewerId: ReviewerId; sliceId?: string; status: "failed"; error: string };
 
 export function collectLensFindings(results: readonly LensResult[]): Finding[] {
   return results.flatMap((result) => (result.status === "completed" ? result.findings : []));
@@ -124,7 +223,7 @@ export function shouldRetryEmptyReview(results: readonly LensResult[]): boolean 
 export type LensSession = {
   sharedPrompt: string;
   profile?: SessionProfile;
-  // Set on the first task only. Its first reply means the shared prompt is cached.
+  // Set on the first task only for each warmup-capable model. Its first reply means the shared prompt is cached.
   onFirstReply?: () => void;
 };
 
@@ -137,6 +236,7 @@ export type RunLensesOptions = {
   // Skips single-task cache warmup when an earlier pass already warmed the shared prompt.
   skipWarmup?: boolean;
   profile?: SessionProfile;
+  reviewers?: readonly ReviewerSpec[];
   // Defaults to DEFAULT_LENS_CONCURRENCY.
   concurrency?: number;
   onStart?: (task: ReviewTask) => void;
@@ -217,7 +317,7 @@ function mergePassFindings(first: readonly ReviewerFinding[], second: readonly R
 }
 
 function taskRef(task: ReviewTask) {
-  return { taskId: task.id, reviewerId: task.lens.id, ...(task.slice ? { sliceId: task.slice.id } : {}) };
+  return { taskId: task.id, reviewerId: task.reviewerId, ...(task.slice ? { sliceId: task.slice.id } : {}) };
 }
 
 function lensTaskRunner(prepared: PreparedReview, diff: string) {
@@ -227,13 +327,16 @@ function lensTaskRunner(prepared: PreparedReview, diff: string) {
     prepared.changedFiles.filter((file) => file.status === "deleted").map((file) => file.path),
   );
   return async (task: ReviewTask, session: LensSession): Promise<LensResult> => {
+    const model = (session.profile ?? DEFAULT_PROFILE).model;
+    const supportsMcpTools = providerMetadata(providerForModel(model)).supportsMcpTools;
     const { output, followUpOutput } = await runSession({
       name: task.id,
       systemPrompt: session.sharedPrompt,
       prompt: lensRequest(task),
       onFirstReply: session.onFirstReply,
+      schema: ReviewerOutputSchema,
       followUp: task.slice
-        ? (firstOutput, { openedFiles }) =>
+        ? (firstOutput: { findings: readonly ReviewerFinding[] }, { openedFiles }: { openedFiles: ReadonlySet<string> }) =>
             buildSecondLookPrompt({
               task,
               findingsCount: firstOutput.findings.length,
@@ -243,19 +346,20 @@ function lensTaskRunner(prepared: PreparedReview, diff: string) {
               diffInlined,
             })
         : undefined,
-      schema: ReviewerOutputSchema,
       effort: LENS_EFFORT,
       limits: LENS_LIMITS,
       profile: session.profile,
       readableDir: prepared.snapshot.dir,
       alsoReadable: [prepared.baseSnapshot.dir, ...prepared.dependencyDirs],
-      extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS },
+      ...(supportsMcpTools
+        ? { extraTools: { servers: gitHistoryServer(prepared.repoPath, prepared.refs.currentCommit), names: GIT_TOOLS } }
+        : {}),
     });
     const combined = mergePassFindings(output.findings, followUpOutput?.findings ?? []);
-    // Task ids are unique in a run, so finding ids are too, even when two slices run the same lens.
+    // Task ids are unique in a run, so finding ids are too, even when two slices or models run the same lens.
     const findings = await Promise.all(
       combined.map(async (reviewerFinding, index) => {
-        const finding: Finding = { ...reviewerFinding, id: `${task.id}-${index + 1}`, reviewerId: task.lens.id };
+        const finding: Finding = { ...reviewerFinding, id: `${task.id}-${index + 1}`, reviewerId: task.reviewerId };
         const locationNote = await checkLocation(prepared.snapshot.dir, finding);
         return locationNote ? { ...finding, locationNote } : finding;
       }),
@@ -285,8 +389,8 @@ export async function mapWithConcurrency<T, R>(
   return results;
 }
 
-// Runs the tasks from one queue. Requests sent before the shared prompt is cached all miss the cache, so the first
-// task goes alone. The others wait for its first reply, or for it to end.
+// Schedules tasks with per-model cache warmup so models without warmup (e.g. Codex) run immediately at t = 0
+// without waiting for another model's cache warmup or losing concurrency slots to blocked siblings.
 export async function runLenses(
   prepared: PreparedReview,
   plan: ReviewPlan,
@@ -298,28 +402,83 @@ export async function runLenses(
     lenses: options.lenses,
     sliceDiffs: options.sliceDiffs,
     idPrefix: options.idPrefix,
+    reviewers: options.reviewers,
   });
+  const limit = options.concurrency ?? DEFAULT_LENS_CONCURRENCY;
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new RangeError(`concurrency must be a positive integer, got ${limit}`);
+  }
+  if (tasks.length === 0) return { results: [], sharedPrompt };
+
   const runTask = options.runTask ?? lensTaskRunner(prepared, diff);
-  const [first] = tasks;
-  const { promise: cached, resolve: markCached } = Promise.withResolvers<void>();
-  if (options.skipWarmup) markCached();
-  const results = await mapWithConcurrency(tasks, options.concurrency ?? DEFAULT_LENS_CONCURRENCY, async (task) => {
-    const warming = !options.skipWarmup && task === first;
-    options.onStart?.(task);
-    if (!warming) await cached;
-    let result: LensResult;
-    try {
-      result = await runTask(task, {
-        sharedPrompt,
-        profile: options.profile,
-        ...(warming ? { onFirstReply: markCached } : {}),
-      });
-    } catch (error) {
-      result = { ...taskRef(task), status: "failed", error: error instanceof Error ? error.message : String(error) };
+  const results = new Array<LensResult>(tasks.length);
+  const readyQueue: number[] = [];
+  const warmupTaskIndexes = new Set<number>();
+  const waitingByModel = new Map<string, number[]>();
+  const releasedModels = new Set<string>();
+
+  tasks.forEach((task, index) => {
+    const model = (task.profile ?? options.profile ?? DEFAULT_PROFILE).model;
+    const supportsWarmup = !options.skipWarmup && providerMetadata(providerForModel(model)).supportsPromptCacheWarmup;
+    if (!supportsWarmup) {
+      readyQueue.push(index);
+    } else if (!waitingByModel.has(model)) {
+      waitingByModel.set(model, []);
+      warmupTaskIndexes.add(index);
+      readyQueue.push(index);
+    } else {
+      waitingByModel.get(model)!.push(index);
     }
-    if (warming) markCached();
-    options.onEnd?.(task, result);
-    return result;
   });
+
+  await new Promise<void>((resolveAll) => {
+    let active = 0;
+    let completed = 0;
+
+    const releaseModel = (model: string) => {
+      if (releasedModels.has(model)) return;
+      releasedModels.add(model);
+      const waiting = waitingByModel.get(model);
+      waitingByModel.delete(model);
+      if (waiting) readyQueue.push(...waiting);
+      pump();
+    };
+
+    const launch = async (index: number) => {
+      const task = tasks[index] as ReviewTask;
+      const profile = task.profile ?? options.profile;
+      const model = (profile ?? DEFAULT_PROFILE).model;
+      const isWarmup = warmupTaskIndexes.has(index);
+      options.onStart?.(task);
+      let result: LensResult;
+      try {
+        result = await runTask(task, {
+          sharedPrompt,
+          profile,
+          ...(isWarmup ? { onFirstReply: () => releaseModel(model) } : {}),
+        });
+      } catch (error) {
+        result = { ...taskRef(task), status: "failed", error: error instanceof Error ? error.message : String(error) };
+      }
+      results[index] = result;
+      if (isWarmup) releaseModel(model);
+      options.onEnd?.(task, result);
+      active--;
+      completed++;
+      if (completed === tasks.length) resolveAll();
+      else pump();
+    };
+
+    const pump = () => {
+      while (active < limit && readyQueue.length > 0) {
+        const index = readyQueue.shift() as number;
+        active++;
+        void launch(index);
+      }
+    };
+
+    pump();
+  });
+
   return { results, sharedPrompt };
 }

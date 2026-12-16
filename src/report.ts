@@ -53,6 +53,12 @@ export function renderReport(input: ReportInput): string {
   const groups = shownGroups(input);
   const { plan } = input;
   const { stats } = input.verify;
+  const unverifiedNotice =
+    stats.unverified > 0
+      ? stats.checked === 0
+        ? `**Warning: verification failed for all ${plural(stats.unverified, "candidate")}. Findings below are raw, unverified candidates — see Limitations.**`
+        : `**Warning: ${plural(stats.unverified, "candidate")} could not be verified — see Limitations.**`
+      : undefined;
 
   const lines = [
     "# Clueless review",
@@ -60,6 +66,7 @@ export function renderReport(input: ReportInput): string {
     `Reviewed ${refs.currentBranch} (${short(refs.currentCommit)}) against ${refs.baseBranch} (merge base ${short(refs.mergeBase)}).`,
     `${plural(prepared.changedFiles.length, "changed file")}, ${plural(prepared.commits.length, "commit")}.${input.runName ? ` Run ${input.runName}.` : ""}`,
     ...(input.debug ? ["", DEBUG_NOTICE] : []),
+    ...(unverifiedNotice ? ["", unverifiedNotice] : []),
     ...(groups.length > 0 ? ["", readingGuide(stats)] : []),
     "",
     "## Assessment",
@@ -105,6 +112,7 @@ export function renderReportYaml(input: ReportInput): string {
   const { plan } = input;
   const { stats } = input.verify;
   const failedTasks = failedLensTasks(input);
+  const hasIncomplete = failedTasks > 0 || stats.unverified > 0;
   const report = {
     ...(input.runName ? { run: input.runName } : {}),
     branch: refs.currentBranch,
@@ -114,7 +122,14 @@ export function renderReportYaml(input: ReportInput): string {
     changed_files: prepared.changedFiles.length,
     commits: prepared.commits.length,
     ...(input.debug ? { debug: DEBUG_NOTICE.replaceAll("**", "") } : {}),
-    ...(failedTasks > 0 ? { incomplete: { failed_tasks: failedTasks, total_tasks: input.lensResults.length } } : {}),
+    ...(hasIncomplete
+      ? {
+          incomplete: {
+            ...(failedTasks > 0 ? { failed_tasks: failedTasks, total_tasks: input.lensResults.length } : {}),
+            ...(stats.unverified > 0 ? { unverified_candidates: stats.unverified } : {}),
+          },
+        }
+      : {}),
     ...(groups.length > 0 ? { how_to_read: readingGuide(stats).replaceAll("**", "") } : {}),
     ...(plan ? { intent: { source: planSource(plan), outcome: plan.outcome } } : {}),
     ...(plan && plan.slices.length > 1 ? { slices: plan.slices.map((slice) => slice.name) } : {}),
@@ -153,8 +168,13 @@ function failedLensTasks(input: ReportInput): number {
 function assessmentLine(groups: readonly VerifiedGroup[], input: ReportInput): string {
   const base = groups.length === 0 ? "No findings" : plural(groups.length, "finding");
   const failed = failedLensTasks(input);
-  if (failed === 0) return `${base}.`;
-  return `${base} (incomplete review: ${failed} of ${plural(input.lensResults.length, "review task")} failed — see Limitations).`;
+  const { unverified } = input.verify.stats;
+  const reasons = [
+    ...(failed > 0 ? [`${failed} of ${plural(input.lensResults.length, "review task")} failed`] : []),
+    ...(unverified > 0 ? [`${plural(unverified, "candidate")} unverified`] : []),
+  ];
+  if (reasons.length === 0) return `${base}.`;
+  return `${base} (incomplete review: ${reasons.join("; ")} — see Limitations).`;
 }
 
 function roundCost(usd: number): number {
@@ -304,8 +324,9 @@ function renderGroup(group: VerifiedGroup, number: number, findingsById: Map<str
 }
 
 // Renders the markdown report as styled terminal text. Files and pipes get the markdown itself.
-export function formatForStdout(markdown: string): string {
-  if (!process.stdout.isTTY) return markdown;
+// plain keeps the Markdown as it is, for an agent that reads the report from a pseudo-terminal.
+export function formatForStdout(markdown: string, options: { plain?: boolean } = {}): string {
+  if (!process.stdout.isTTY || options.plain) return markdown;
   return Bun.markdown.ansi(markdown, {
     colors: !process.env.NO_COLOR,
     hyperlinks: true,

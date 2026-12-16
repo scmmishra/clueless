@@ -5,7 +5,7 @@ description: Run Clueless to review a committed git branch or pull request, veri
 
 # Clueless
 
-Clueless reviews committed branches and pull requests for bugs, broken contracts, failure modes, efficiency traps, and grounded structure issues. It slices the branch for full file coverage, runs three lenses (`correctness`, `contracts` per slice; `structure` across the branch), deduplicates, and verifies each candidate against the codebase before reporting.
+Clueless reviews committed branches and pull requests for bugs, broken contracts, failure modes, efficiency traps, and grounded structure issues. It plans and slices the branch for full file coverage, runs three lenses (`correctness` and `contracts` per slice, `structure` across the branch), optionally runs parallel `--with` secondary reviewers on slice lenses, deduplicates, and verifies each candidate against the codebase before reporting.
 
 ## Before you run
 
@@ -14,6 +14,8 @@ Clueless reviews committed branches and pull requests for bugs, broken contracts
    - Small branch (a few files): ~100k–150k tokens, ~2 minutes.
    - Medium branch (~20–30 files): ~350k tokens, ~3–4 minutes.
    - Large branch (50+ files): ~1M–1.5M tokens, ~6–8 minutes.
+   - Adding `--with <model>[:<effort>][,...]` runs parallel secondary reviewers on `correctness` and `contracts` per slice. The run waits for the slowest reviewer, so `--with` can double the time. Codex and Antigravity reviewers are often the slow ones. Recommended for large or critical changes (see below).
+   - Codex and Antigravity report no cost. The run's cost covers only Claude sessions, so say that their usage is left out of the estimate.
 3. **Check readiness.** Check `git status` for uncommitted changes (Clueless reviews committed code only) and look for obvious WIP signs, TODOs, or failing tests. Warn the user before running.
 
 ## Running it
@@ -21,13 +23,22 @@ Clueless reviews committed branches and pull requests for bugs, broken contracts
 Run from inside the repository, in the background (do not poll in a loop), writing to a file:
 
 ```sh
-clueless review <branch> -o review.md
-clueless review --pr <number> -o review.md
+clueless review <branch> --plain -o review.md
+clueless review --pr <number> --plain -o review.md
+clueless review --pr <number> --model opus:high --with astra:medium --plain -o review.md
 ```
+
+- **Always pass `--plain`.** It prints each step once, with no animation or colour. Some agents run commands in a pseudo-terminal, where every redraw of the progress board lands in the output you read and wastes tokens.
 
 - **Prefer `--pr` when a PR exists:** fetches current head/base from `origin` and uses the PR description as intent.
 - **Watch startup warnings:** without `--pr`, Clueless never fetches. If it warns the local base is stale, stop, fetch or use `--pr`, and re-run.
-- **Stick to defaults** (`opus`, `medium` effort). Only pass `--model sonnet` on small simple changes, and never pass `--model fable`, `--reasoning`, `--only`, `--include-low`, `--concurrency`, `--fresh-intent`, `--no-synthesis`, or `--debug` unless the user asks by name.
+- **Stick to defaults** (`opus`, `medium` effort; orchestration uses Sonnet for Plan/Dedupe and Opus for Verify/Synthesis when Claude is active, Sol/Astra for Codex-only runs, or Carbon/Neon for Antigravity-only runs). Only pass `--model sonnet` on small simple changes, and never pass other `--model` overrides, `--reasoning`, `--only`, `--include-low`, `--concurrency`, `--fresh-intent`, `--no-synthesis`, or `--debug` unless the user asks for them.
+- **Recommend `--with` for large or critical changes.** Running a second model family in parallel on `correctness` and `contracts` catches blind spots such as concurrency races and silent partial failures. Recommend it when either of these holds:
+  - The branch is large (50+ files).
+  - The change touches critical code, even in a small PR. Examples: auth, permissions, payments, migrations, concurrency, locking, or code that merges, moves or deletes data.
+
+  Skip `--with` for small, trivial changes. Include the secondary reviewer in the cost estimate you give before running. If the user says yes to the review, that covers `--with`.
+- **Model and `--with` syntax:** `--model` and `--with` accept `<model>[:<effort>]` (`--with` also accepts comma-separated lists or repeated flags) with efforts `low`, `medium`, `high`, `xhigh`, `max` and aliases `opus`, `fable`, `sonnet`, `haiku` (Claude), `astra`, `sol`, `terra`, `luna` (Codex, requires logged-in Codex CLI), or `neon`, `carbon`, `hydrogen` (Antigravity, requires logged-in `agy` CLI). The primary `--model` owns `structure` alongside the slice lenses, while `--with` models run `correctness` and `contracts` per slice in parallel. For a multi-model review, default to `--model opus:high --with astra:medium` unless the user specifies other models. If the Codex CLI is not logged in, use another logged-in model family (such as `--with neon:medium`) or run a single-model review. A `--with` model from the same family as `--model` adds little. `--with` requires at least one slice lens (cannot pair with `--only structure`).
 
 ### Writing `--intent`
 
@@ -49,8 +60,13 @@ Keep the run name from the report header (e.g. `Run brave-otter-k7m`).
 2. **Present clearly.**
    - Lead with `## Structure` if present, explaining the shared cause and which findings it covers.
    - Then walk through findings in priority order with your verdict for each.
+   - Rank each finding as P0, P1 or P2, and show the rank next to it. Set the rank from what you verified in the code, not from the report's `high`, `medium` or `low`. Those are a starting point.
+     - **P0:** a confirmed defect that loses or corrupts data, breaks auth or isolation, or breaks a core flow. Fix it before merge.
+     - **P1:** a confirmed defect with a real cost that needs an unusual trigger or has a limited impact. Fix it before merge or file a follow-up.
+     - **P2:** a minor issue, a polish item, or a finding you rated `overstated`. It can wait.
+   - Drop `intentional` and `invalid` findings from the ranking. List them separately with the reason.
    - Use plain, simple language — assume the user may not have read the diff.
-   - Mention the model used, the run name, and any limitations (partial `--only`, hidden low-priority findings, uncommitted changes).
+   - Mention the models used, the run name, and any limitations (partial `--only`, hidden low-priority findings, uncommitted changes).
    - Do not edit code unless the user asks; offer to.
 
 ## Labels

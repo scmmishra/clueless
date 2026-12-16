@@ -1,11 +1,8 @@
-import { claudeExecutable, withIdleSession } from "../agent.ts";
-import { BUILD_INFO } from "../build-info.ts";
+import { PROVIDER_PREFERENCE, type ProviderId } from "../models.ts";
+import { getProvider } from "../providers/index.ts";
+import type { Prerequisite } from "../session.ts";
 
-export type Prerequisite = {
-  name: string;
-  fix: string;
-  check: () => Promise<boolean>;
-};
+export type { Prerequisite } from "../session.ts";
 
 export class MissingPrerequisiteError extends Error {
   constructor(readonly prerequisite: Prerequisite) {
@@ -23,44 +20,29 @@ async function gitInstalled(): Promise<boolean> {
   }
 }
 
-async function claudeLoggedIn(): Promise<boolean> {
-  try {
-    const account = await withIdleSession((session) => session.accountInfo());
-    if (account.apiProvider && account.apiProvider !== "firstParty") return true;
-    if (account.email || account.subscriptionType) return true;
-    return [account.tokenSource, account.apiKeySource].some((source) => source && source !== "none");
-  } catch {
-    return false;
-  }
+const GIT_PREREQUISITE: Prerequisite = {
+  name: "Git",
+  fix: "Install Git and make sure `git` is on your PATH.",
+  check: gitInstalled,
+};
+
+export function prerequisitesFor(providers: ReadonlySet<ProviderId>): Prerequisite[] {
+  const ordered = [
+    ...PROVIDER_PREFERENCE.filter((id) => providers.has(id)),
+    ...[...providers].filter((id) => !PROVIDER_PREFERENCE.includes(id)),
+  ];
+  return [GIT_PREREQUISITE, ...ordered.flatMap((id) => getProvider(id).prerequisites())];
 }
 
-export const PHASE_ONE_PREREQUISITES: readonly Prerequisite[] = [
-  {
-    name: "Git",
-    fix: "Install Git and make sure `git` is on your PATH.",
-    check: gitInstalled,
-  },
-  // Only the compiled binary depends on an installed Claude Code.
-  ...(BUILD_INFO
-    ? [
-        {
-          name: "Claude Code",
-          fix: "Install Claude Code and make sure `claude` is on your PATH.",
-          check: async () => claudeExecutable() !== undefined,
-        },
-      ]
-    : []),
-  {
-    name: "Claude Code login",
-    fix: "Run `claude` once and log in, or set ANTHROPIC_API_KEY.",
-    check: claudeLoggedIn,
-  },
-];
+export const PHASE_ONE_PREREQUISITES: readonly Prerequisite[] = prerequisitesFor(new Set(["claude"]));
 
 export async function checkPrerequisites(
   prerequisites: readonly Prerequisite[] = PHASE_ONE_PREREQUISITES,
 ): Promise<void> {
-  for (const prerequisite of prerequisites) {
-    if (!(await prerequisite.check())) throw new MissingPrerequisiteError(prerequisite);
+  const results = await Promise.all(
+    prerequisites.map(async (prerequisite) => ({ prerequisite, ok: await prerequisite.check() })),
+  );
+  for (const { prerequisite, ok } of results) {
+    if (!ok) throw new MissingPrerequisiteError(prerequisite);
   }
 }

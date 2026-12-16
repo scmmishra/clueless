@@ -1,8 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { FABLE_MODEL, SONNET_MODEL } from "../src/agent.ts";
-import { createProgram, recordSafely, type Recording, type ReviewOptions } from "../src/cli.ts";
+import {
+  ASTRA_MODEL,
+  CARBON_MODEL,
+  FABLE_MODEL,
+  HYDROGEN_MODEL,
+  LUNA_MODEL,
+  NEON_MODEL,
+  OPUS_MODEL,
+  SOL_MODEL,
+  SONNET_MODEL,
+  TERRA_MODEL,
+} from "../src/agent.ts";
+import { candidateLabel, createProgram, helpGuide, recordSafely, verifyOutcome, type Recording, type ReviewOptions } from "../src/cli.ts";
 import type { ProgressView } from "../src/progress.ts";
+import type { CandidateGroup, VerifierItem } from "../src/schema.ts";
 
 async function parseReview(args: string[]): Promise<ReviewOptions | undefined> {
   let received: ReviewOptions | undefined;
@@ -57,11 +69,63 @@ describe("clueless review arguments", () => {
   test("maps --model short names to model IDs and keeps full IDs", async () => {
     expect((await parseReview(["--model", "fable"]))?.model).toBe(FABLE_MODEL);
     expect((await parseReview(["--model", "sonnet"]))?.model).toBe(SONNET_MODEL);
+    expect((await parseReview(["--model", "astra"]))?.model).toBe(ASTRA_MODEL);
+    expect((await parseReview(["--model", "sol"]))?.model).toBe(SOL_MODEL);
+    expect((await parseReview(["--model", "terra"]))?.model).toBe(TERRA_MODEL);
+    expect((await parseReview(["--model", "luna"]))?.model).toBe(LUNA_MODEL);
+    expect((await parseReview(["--model", "neon"]))?.model).toBe(NEON_MODEL);
+    expect((await parseReview(["--model", "carbon"]))?.model).toBe(CARBON_MODEL);
+    expect((await parseReview(["--model", "hydrogen"]))?.model).toBe(HYDROGEN_MODEL);
     expect((await parseReview(["--model", "claude-opus-5-5"]))?.model).toBe("claude-opus-5-5");
+    expect((await parseReview(["--model", "gpt-5.4"]))?.model).toBe("gpt-5.4");
+    expect((await parseReview(["--model", "gemini-4-neon"]))?.model).toBe("gemini-4-neon");
   });
 
-  test("rejects an unknown --model", async () => {
-    await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow("Choose from opus, fable, sonnet, haiku");
+  test("parses inline :effort on --model and --with (comma-separated and repeated)", async () => {
+    const opusHigh = await parseReview(["--model", "opus:high"]);
+    expect(opusHigh?.model).toBe(OPUS_MODEL);
+    expect(opusHigh?.modelEffort).toBe("high");
+
+    const neonHigh = await parseReview(["--model", "neon:high"]);
+    expect(neonHigh?.model).toBe(NEON_MODEL);
+    expect(neonHigh?.modelEffort).toBe("high");
+
+    const carbonMedium = await parseReview(["--model", "carbon:medium"]);
+    expect(carbonMedium?.model).toBe(CARBON_MODEL);
+    expect(carbonMedium?.modelEffort).toBe("medium");
+
+    const hydrogenXhigh = await parseReview(["--model", "hydrogen:xhigh"]);
+    expect(hydrogenXhigh?.model).toBe(HYDROGEN_MODEL);
+    expect(hydrogenXhigh?.modelEffort).toBe("xhigh");
+
+    const singleWith = await parseReview(["--with", "astra:max"]);
+    expect(singleWith?.withModels).toEqual([{ model: ASTRA_MODEL, provider: "codex", effort: "max" }]);
+
+    const multiWith = await parseReview([
+      "--model",
+      "opus:high",
+      "--with",
+      "neon:high, carbon:low",
+      "--with",
+      "sol",
+    ]);
+    expect(multiWith?.model).toBe(OPUS_MODEL);
+    expect(multiWith?.modelEffort).toBe("high");
+    expect(multiWith?.withModels).toEqual([
+      { model: NEON_MODEL, provider: "antigravity", effort: "high" },
+      { model: CARBON_MODEL, provider: "antigravity", effort: "low" },
+      { model: SOL_MODEL, provider: "codex" },
+    ]);
+  });
+
+  test("rejects an unknown --model, empty --with items, and --only structure with --with", async () => {
+    await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow(
+      "Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna, neon, carbon, hydrogen",
+    );
+    await expect(parseReviewStrictly(["--with", "opus,"])).rejects.toThrow("Invalid model list");
+    await expect(parseReviewStrictly(["--only", "structure", "--with", "astra"])).rejects.toThrow(
+      "--with requires at least one slice lens",
+    );
   });
 
   test("accepts each effort level in --reasoning", async () => {
@@ -76,9 +140,10 @@ describe("clueless review arguments", () => {
     );
   });
 
-  test("rejects --debug with --model or --reasoning", async () => {
+  test("rejects --debug with --model, --reasoning, or --with", async () => {
     await expect(parseReviewStrictly(["--debug", "--model", "sonnet"])).rejects.toThrow("cannot be used with");
     await expect(parseReviewStrictly(["--reasoning", "high", "--debug"])).rejects.toThrow("cannot be used with");
+    await expect(parseReviewStrictly(["--debug", "--with", "astra"])).rejects.toThrow("cannot be used with");
   });
 
   test("parses a label with its finding number, verdict and note", async () => {
@@ -138,6 +203,11 @@ describe("clueless review arguments", () => {
     expect((await parseReview([]))?.keepSessions).toBeUndefined();
   });
 
+  test("prints plain output only with --plain", async () => {
+    expect((await parseReview(["--plain"]))?.plain).toBe(true);
+    expect((await parseReview([]))?.plain).toBeUndefined();
+  });
+
   test("skips synthesis only with --no-synthesis", async () => {
     expect((await parseReview(["--no-synthesis"]))?.skipSynthesis).toBe(true);
     expect((await parseReview([]))?.skipSynthesis).toBeUndefined();
@@ -164,5 +234,53 @@ describe("recordSafely", () => {
     expect(recordSafely(recording, view, locked)).toBeUndefined();
     expect(recordSafely(recording, view, () => "recorded")).toBe("recorded");
     expect(notes).toEqual(["Could not record this run: database is locked"]);
+  });
+});
+
+describe("verify board rows", () => {
+  const candidate = (id: string) => ({ id }) as CandidateGroup;
+  const verdict = (fields: Partial<VerifierItem>): VerifierItem => ({
+    candidateId: "g1-a",
+    verdict: "keep",
+    verificationNote: "Checked.",
+    ...fields,
+  });
+
+  test("names a candidate by its id without the group number, cut to fit", () => {
+    expect(candidateLabel("g3-advisory-lock-query-cache")).toBe("advisory-lock-query-cache");
+    expect(candidateLabel("group-6")).toBe("group-6");
+    expect(candidateLabel("g1-a-very-long-candidate-name-that-overflows")).toBe("a-very-long-candidate-na…");
+  });
+
+  test("marks one candidate with its decision and says its priority or drop reason", () => {
+    const batch = { id: "verify-1", candidates: [candidate("g1-a")] };
+    expect(verifyOutcome(batch, 1, [verdict({ priority: "medium" })], false)).toEqual({ passed: true, detail: "medium priority" });
+    expect(verifyOutcome(batch, 0, [verdict({ verdict: "drop", dropReason: "rare_or_guarded" })], false)).toEqual({
+      passed: false,
+      detail: "rare or guarded",
+    });
+  });
+
+  test("counts a first pass candidate with no verdict as kept, and a recheck with no verdict as nothing", () => {
+    const batch = { id: "verify-1", candidates: [candidate("g1-a")] };
+    expect(verifyOutcome(batch, 1, [], false)).toEqual({ count: 1, detail: "no verdict" });
+    expect(verifyOutcome(batch, 1, [], true)).toEqual({ detail: "no verdict" });
+  });
+
+  test("counts what a batch of several candidates kept", () => {
+    const batch = { id: "verify-1", candidates: [candidate("g1-a"), candidate("g2-b"), candidate("g3-c")] };
+    expect(verifyOutcome(batch, 2, [], false)).toEqual({ count: 2, detail: "2 kept · 1 dropped" });
+  });
+});
+
+describe("helpGuide", () => {
+  test("lists every command except help, and tells an agent how to install the skill", () => {
+    const program = createProgram();
+    const guide = helpGuide(program);
+    for (const command of program.commands.filter((candidate) => candidate.name() !== "help")) {
+      expect(guide).toContain(`  ${command.name()} `);
+    }
+    expect(guide).not.toMatch(/^ {2}help /m);
+    expect(guide).toContain("clueless skill install --agent <agent>, with one of claude, codex, antigravity.");
   });
 });
