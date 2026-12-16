@@ -23,10 +23,12 @@ Clueless reviews committed branches and pull requests for bugs, broken contracts
 Run from inside the repository, in the background (do not poll in a loop), writing to a file:
 
 ```sh
-clueless review <branch> -o review.md
-clueless review --pr <number> -o review.md
-clueless review --pr <number> --model opus:high --with astra:medium -o review.md
+clueless review <branch> --plain -o review.md
+clueless review --pr <number> --plain -o review.md
+clueless review --pr <number> --model opus:high --with astra:medium --plain -o review.md
 ```
+
+- **Always pass `--plain`.** It prints each step once, with no animation or colour. Some agents run commands in a pseudo-terminal, where every redraw of the progress board lands in the output you read and wastes tokens.
 
 - **Prefer `--pr` when a PR exists:** fetches current head/base from `origin` and uses the PR description as intent.
 - **Watch startup warnings:** without `--pr`, Clueless never fetches. If it warns the local base is stale, stop, fetch or use `--pr`, and re-run.

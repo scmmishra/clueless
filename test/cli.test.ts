@@ -12,7 +12,7 @@ import {
   SONNET_MODEL,
   TERRA_MODEL,
 } from "../src/agent.ts";
-import { candidateLabel, createProgram, recordSafely, verifyOutcome, type Recording, type ReviewOptions } from "../src/cli.ts";
+import { candidateLabel, createProgram, helpGuide, recordSafely, verifyOutcome, type Recording, type ReviewOptions } from "../src/cli.ts";
 import type { ProgressView } from "../src/progress.ts";
 import type { CandidateGroup, VerifierItem } from "../src/schema.ts";
 
@@ -203,6 +203,11 @@ describe("clueless review arguments", () => {
     expect((await parseReview([]))?.keepSessions).toBeUndefined();
   });
 
+  test("prints plain output only with --plain", async () => {
+    expect((await parseReview(["--plain"]))?.plain).toBe(true);
+    expect((await parseReview([]))?.plain).toBeUndefined();
+  });
+
   test("skips synthesis only with --no-synthesis", async () => {
     expect((await parseReview(["--no-synthesis"]))?.skipSynthesis).toBe(true);
     expect((await parseReview([]))?.skipSynthesis).toBeUndefined();
@@ -265,5 +270,17 @@ describe("verify board rows", () => {
   test("counts what a batch of several candidates kept", () => {
     const batch = { id: "verify-1", candidates: [candidate("g1-a"), candidate("g2-b"), candidate("g3-c")] };
     expect(verifyOutcome(batch, 2, [], false)).toEqual({ count: 2, detail: "2 kept · 1 dropped" });
+  });
+});
+
+describe("helpGuide", () => {
+  test("lists every command except help, and tells an agent how to install the skill", () => {
+    const program = createProgram();
+    const guide = helpGuide(program);
+    for (const command of program.commands.filter((candidate) => candidate.name() !== "help")) {
+      expect(guide).toContain(`  ${command.name()} `);
+    }
+    expect(guide).not.toMatch(/^ {2}help /m);
+    expect(guide).toContain("clueless skill install --agent <agent>, with one of claude, codex, antigravity.");
   });
 });

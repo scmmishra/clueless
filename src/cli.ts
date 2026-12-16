@@ -112,6 +112,8 @@ export type ReviewOptions = {
   keepSessions?: boolean;
   // Skips the synthesis step. Many changes need no structural review.
   skipSynthesis?: boolean;
+  // Prints progress once per step, with no animation or colour, and the report as plain Markdown.
+  plain?: boolean;
 };
 
 export type ReviewHandler = (options: ReviewOptions) => Promise<void>;
@@ -194,6 +196,7 @@ export function createProgram(
     .option("--fresh-intent", "plan the review again instead of reusing an earlier run's plan for the same commit")
     .option("--keep-sessions", "keep each session's transcript in ~/.claude/projects, to see what the reviewers read")
     .option("--no-synthesis", "skip the synthesis step, which looks for larger problems behind several findings")
+    .option("--plain", "print each step once, with no animation or colour, for agents and logs")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option(
       "--model <model>",
@@ -228,6 +231,7 @@ export function createProgram(
           concurrency?: number;
           keepSessions?: boolean;
           synthesis: boolean;
+          plain?: boolean;
         },
       ) => {
         if (flags.pr !== undefined && (currentBranch !== DEFAULT_CURRENT_BRANCH || baseBranch !== undefined)) {
@@ -253,6 +257,7 @@ export function createProgram(
           concurrency: flags.concurrency,
           keepSessions: flags.keepSessions,
           ...(flags.synthesis ? {} : { skipSynthesis: true }),
+          ...(flags.plain ? { plain: true } : {}),
         });
       },
     );
@@ -308,7 +313,63 @@ export function createProgram(
     .addOption(agentOption())
     .action((flags: { agent?: AgentId }) => runSkillStatus(flags));
 
+  // Replaces commander's help command, which lists the commands without saying how a review runs.
+  program.helpCommand(false);
+  program
+    .command("help")
+    .description("Explain how Clueless works and list its commands. With a command, show its options.")
+    .argument("[command]", "command to show the options of")
+    .action((name: string | undefined) => {
+      if (name === undefined) {
+        process.stdout.write(helpGuide(program));
+        return;
+      }
+      const command = program.commands.find((candidate) => candidate.name() === name);
+      if (!command) throw new Error(`Unknown command ${name}. Run clueless help to list the commands.`);
+      command.outputHelp();
+    });
+
   return program;
+}
+
+const HELP_INTRO = `Clueless reviews the committed changes on a branch for bugs, broken contracts and grounded structural issues.
+
+How a review works:
+  1. Plan: reads the intent from --intent or the pull request, and groups the changed files into slices.
+  2. Review: runs the correctness and contracts lenses on each slice, and structure across the branch.
+  3. Verify: merges duplicate findings, then checks each one against the code and drops what does not hold.
+  4. Report: writes Markdown, or YAML when the -o file ends in .yaml or .yml.
+
+Before you run:
+  - Clueless reviews committed code only. Commit your changes first.
+  - A review takes several minutes and uses many tokens.
+  - Progress goes to stderr. The report goes to stdout, or to the file given with -o.
+  - Each run gets a name, such as brave-otter-k7m. label and feedback take that name.
+
+Examples:
+  clueless review <branch> -o review.md                     review a branch against the default branch
+  clueless review --pr 123 -o review.md                     review a pull request
+  clueless review --pr 123 --with astra:medium -o review.md add a reviewer from another model family
+  clueless label <run>                                      record your verdict on each finding
+`;
+
+// For a coding agent that reads this before it has the skill.
+const AGENT_GUIDE = `For coding agents:
+  - Install the skill first: clueless skill install --agent <agent>, with one of ${AGENTS.map((agent) => agent.id).join(", ")}.
+    Without --agent and without a terminal, it installs for every agent found on this machine.
+  - The skill says how to run a review, check each finding against the code, and label it.
+  - Until it is installed: ask the user before each review and state the expected time and tokens.
+    Run the review in the background with -o, then read the cited code before you present a finding.
+  - Always pass --plain. It prints each step once, with no animation, so a pseudo-terminal does not fill with redraws.
+`;
+
+// The guide for clueless help and for clueless with no arguments. The command list comes from the program, so it
+// stays in step with the commands.
+export function helpGuide(program: Command): string {
+  const commands = program.commands.filter((command) => command.name() !== "help");
+  const width = Math.max(...commands.map((command) => command.name().length));
+  const list = commands.map((command) => `  ${command.name().padEnd(width)}  ${command.description()}`).join("\n");
+  return `${HELP_INTRO}\n${AGENT_GUIDE}\nCommands:\n${list}\n\nRun clueless help <command> to see its options.\n`;
 }
 
 function parseAgent(value: string): AgentId {
@@ -758,7 +819,7 @@ export function recordSafely<T>(recording: Recording, view: ProgressView, call: 
 
 export async function runReview(options: ReviewOptions): Promise<void> {
   const updates = checkForUpdates();
-  const view = new ProgressView();
+  const view = new ProgressView({ plain: options.plain });
   const recording: Recording = {};
   // A signal skips finally blocks, so remove snapshots here before exiting.
   // Registered before Prepare, so an interrupt during the export also cleans up.
@@ -776,7 +837,7 @@ export async function runReview(options: ReviewOptions): Promise<void> {
     view.stop();
     recording.history?.close();
   }
-  writeNudge(updateNudge(await updates));
+  writeNudge(updateNudge(await updates), { plain: options.plain });
 }
 
 async function reviewWithProgress(options: ReviewOptions, view: ProgressView, recording: Recording): Promise<void> {
@@ -949,7 +1010,7 @@ async function reviewAndReport(
         ...(run ? [`run ${run.name}`] : []),
       ].join(" · "),
     );
-    if (!options.output) process.stdout.write(`\n${formatForStdout(report)}`);
+    if (!options.output) process.stdout.write(`\n${formatForStdout(report, { plain: options.plain })}`);
     if (lensResults.length > 0 && failed === lensResults.length) {
       throw new Error("Every review task failed. See Limitations in the report.");
     }
@@ -963,22 +1024,11 @@ async function reviewAndReport(
   }
 }
 
-// Shown when clueless runs with no arguments. clueless help lists every option.
-export const QUICK_START = `Clueless reviews a committed branch for bugs, broken contracts and grounded structural issues.
-
-  clueless review <branch> -o review.md   review a branch against the default branch
-  clueless review --pr 123 -o review.md   review a pull request
-  clueless label <run>                    record your verdict on each finding
-  clueless feedback                       share your labels to improve Clueless
-  clueless skill install                  let Claude Code, Codex or Antigravity run Clueless
-
-Run clueless help <command> to see its options.
-`;
-
 if (import.meta.main) {
   try {
-    if (process.argv.length <= 2) process.stdout.write(QUICK_START);
-    else await createProgram().parseAsync(process.argv);
+    const program = createProgram();
+    if (process.argv.length <= 2) process.stdout.write(helpGuide(program));
+    else await program.parseAsync(process.argv);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);

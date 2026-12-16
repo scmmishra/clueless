@@ -40,9 +40,12 @@ Run it inside the repository you want to review:
 clueless review my-branch -o review.md
 ```
 
+`clueless help` explains how a review works, lists the commands, and tells a coding agent how to install the skill. `clueless help <command>` shows a command's options.
+
 - The base defaults to the remote's default branch. Pass another base as a second argument.
 - `--pr 123` reviews a pull request by fetching its head and base from `origin` and using its description as intent.
 - Without `--pr`, Clueless never fetches. It warns when your local base is behind its upstream, when the base was last fetched more than a day ago, and when uncommitted files are left out of the review.
+- `--plain` prints each step once, with no animation or colour, and prints the report as plain Markdown. Agents should pass it, because some run commands in a pseudo-terminal where every redraw lands in their output.
 - `-o <file>` writes the report to a file (`.yml` or `.yaml` for YAML, anything else for Markdown). Without `-o`, Markdown goes to stdout.
 - `--intent "<text>"` replaces the pull request description.
 - `--only correctness,contracts` runs a subset of lenses (`correctness`, `contracts`, `structure`).

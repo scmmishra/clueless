@@ -324,8 +324,9 @@ function renderGroup(group: VerifiedGroup, number: number, findingsById: Map<str
 }
 
 // Renders the markdown report as styled terminal text. Files and pipes get the markdown itself.
-export function formatForStdout(markdown: string): string {
-  if (!process.stdout.isTTY) return markdown;
+// plain keeps the Markdown as it is, for an agent that reads the report from a pseudo-terminal.
+export function formatForStdout(markdown: string, options: { plain?: boolean } = {}): string {
+  if (!process.stdout.isTTY || options.plain) return markdown;
   return Bun.markdown.ansi(markdown, {
     colors: !process.env.NO_COLOR,
     hyperlinks: true,

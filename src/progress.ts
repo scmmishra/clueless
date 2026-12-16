@@ -324,7 +324,9 @@ export class ProgressView {
   // A board's task lines belong to its step, so they get no blank line.
   private readonly taskLogOptions = { output: process.stderr, spacing: 0 };
   // Spinners and boards redraw with escape codes, which clutter logs and pipes.
-  private readonly animated = Boolean(process.stderr.isTTY);
+  private readonly animated: boolean;
+  // Off for plain output, so a pseudo-terminal that an agent reads gets no escape codes.
+  private readonly colored: boolean;
   private readonly startedAt = Date.now();
   private readonly running = new Map<string, { label: string; startedAt: number }>();
   private readonly stats = new Map<string, SessionCost>();
@@ -335,6 +337,13 @@ export class ProgressView {
   private timer: ReturnType<typeof setInterval> | undefined;
   // True while log-update holds lines on screen, so a log clears them first.
   private live = false;
+
+  // plain prints each step once, with no redraws or colour. Agents that run commands in a pseudo-terminal pass it,
+  // because there every redraw lands in the output they read.
+  constructor(options: { plain?: boolean } = {}) {
+    this.animated = Boolean(process.stderr.isTTY) && !options.plain;
+    this.colored = !options.plain;
+  }
 
   get costUsd(): number {
     return this.totalCostUsd;
@@ -645,7 +654,7 @@ export class ProgressView {
   }
 
   private style(format: Style, text: string): string {
-    return styleText(format, text, { stream: this.output });
+    return this.colored ? styleText(format, text, { stream: this.output }) : text;
   }
 }
 
