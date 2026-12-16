@@ -65,28 +65,38 @@ describe("clueless review arguments", () => {
     expect((await parseReview(["--model", "gpt-5.4"]))?.model).toBe("gpt-5.4");
   });
 
-  test("parses inline :effort on --model and --relay", async () => {
+  test("parses inline :effort on --model and --with (comma-separated and repeated)", async () => {
     const opusHigh = await parseReview(["--model", "opus:high"]);
     expect(opusHigh?.model).toBe(OPUS_MODEL);
     expect(opusHigh?.modelEffort).toBe("high");
 
-    const relay = await parseReview(["--relay", "astra:max"]);
-    expect(relay?.relayModel).toBe(ASTRA_MODEL);
-    expect(relay?.relayEffort).toBe("max");
+    const singleWith = await parseReview(["--with", "astra:max"]);
+    expect(singleWith?.withModels).toEqual([{ model: ASTRA_MODEL, provider: "codex", effort: "max" }]);
 
-    const flipped = await parseReview(["--model", "astra:xhigh", "--relay", "opus:high"]);
-    expect(flipped?.model).toBe(ASTRA_MODEL);
-    expect(flipped?.modelEffort).toBe("xhigh");
-    expect(flipped?.relayModel).toBe(OPUS_MODEL);
-    expect(flipped?.relayEffort).toBe("high");
+    const multiWith = await parseReview([
+      "--model",
+      "opus:high",
+      "--with",
+      "astra:medium, sonnet:xhigh",
+      "--with",
+      "sol",
+    ]);
+    expect(multiWith?.model).toBe(OPUS_MODEL);
+    expect(multiWith?.modelEffort).toBe("high");
+    expect(multiWith?.withModels).toEqual([
+      { model: ASTRA_MODEL, provider: "codex", effort: "medium" },
+      { model: SONNET_MODEL, provider: "claude", effort: "xhigh" },
+      { model: SOL_MODEL, provider: "codex" },
+    ]);
   });
 
-  test("rejects an unknown --model and --only structure with --relay", async () => {
+  test("rejects an unknown --model, empty --with items, and --only structure with --with", async () => {
     await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow(
       "Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna",
     );
-    await expect(parseReviewStrictly(["--only", "structure", "--relay", "astra"])).rejects.toThrow(
-      "--relay requires at least one lens",
+    await expect(parseReviewStrictly(["--with", "opus,"])).rejects.toThrow("Invalid model list");
+    await expect(parseReviewStrictly(["--only", "structure", "--with", "astra"])).rejects.toThrow(
+      "--with requires at least one slice lens",
     );
   });
 
@@ -102,10 +112,10 @@ describe("clueless review arguments", () => {
     );
   });
 
-  test("rejects --debug with --model, --reasoning, or --relay", async () => {
+  test("rejects --debug with --model, --reasoning, or --with", async () => {
     await expect(parseReviewStrictly(["--debug", "--model", "sonnet"])).rejects.toThrow("cannot be used with");
     await expect(parseReviewStrictly(["--reasoning", "high", "--debug"])).rejects.toThrow("cannot be used with");
-    await expect(parseReviewStrictly(["--debug", "--relay", "astra"])).rejects.toThrow("cannot be used with");
+    await expect(parseReviewStrictly(["--debug", "--with", "astra"])).rejects.toThrow("cannot be used with");
   });
 
   test("parses a label with its finding number, verdict and note", async () => {

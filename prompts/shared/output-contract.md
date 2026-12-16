@@ -20,7 +20,7 @@ Do not edit files, apply fixes, or run commands. Recommend changes in the findin
 
 ## Finding format
 
-Return one JSON object with a `findings` array. Lenses whose schema includes `assumedSafe` return an `assumedSafe` array alongside `findings`. Return no other text.
+Return one JSON object with a `findings` array. Return no other text.
 
 Each finding has these fields. Every string must be non-empty.
 
@@ -41,20 +41,3 @@ Each finding has these fields. Every string must be non-empty.
 - `tradeoff`: what the alternative costs or gives up, including the cost of switching now.
 
 The format has no fields for severity, scores, summaries, diagrams, or notes. If the guidance above asks for these, leave them out.
-
-## Assumed-safe ledger
-
-This section applies only to lenses whose schema includes `assumedSafe`.
-
-List the concrete, falsifiable invariants you rely on to leave the rest of the code in your scope unflagged. Aim for 4 to 10 entries across the changed files you own, or fewer on small changes. Keep each field to one short sentence.
-
-Cover the main risk surfaces for your lens across every changed file in your scope, such as state transitions, concurrency, validation and edge inputs, error and rollback paths, escaping and trust boundaries, and caller or storage contracts.
-
-Do not write generic statements about code quality. Make each entry specific enough that another engineer could verify the claim against the code. If checking `whyAssumedSafe` shows a reachable path where the invariant fails, report it in `findings` instead of `assumedSafe`.
-
-Each entry has these fields. Every string must be non-empty.
-
-- `area`: the risk surface this invariant covers, in a few words.
-- `location`: exact file path and line numbers in the snapshot, such as `path/to/file.ext:10-24`.
-- `claim`: the concrete invariant you believe holds.
-- `whyAssumedSafe`: the specific mechanism in the code that guarantees `claim`.

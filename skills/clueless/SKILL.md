@@ -5,7 +5,7 @@ description: Run Clueless to review a committed git branch or pull request, veri
 
 # Clueless
 
-Clueless reviews committed branches and pull requests for bugs, broken contracts, failure modes, efficiency traps, and grounded structure issues. It slices the branch for full file coverage, runs three lenses (`correctness` and `contracts` per slice, each recording an `assumedSafe` invariant ledger; `structure` across the branch), optionally runs a second-pass `--relay` reviewer against the ledger and quiet files, deduplicates, and verifies each candidate against the codebase before reporting.
+Clueless reviews committed branches and pull requests for bugs, broken contracts, failure modes, efficiency traps, and grounded structure issues. It plans and slices the branch for full file coverage, runs three lenses (`correctness` and `contracts` per slice, `structure` across the branch), optionally runs parallel `--with` secondary reviewers on slice lenses, deduplicates, and verifies each candidate against the codebase before reporting.
 
 ## Before you run
 
@@ -14,7 +14,7 @@ Clueless reviews committed branches and pull requests for bugs, broken contracts
    - Small branch (a few files): ~100k–150k tokens, ~2 minutes.
    - Medium branch (~20–30 files): ~350k tokens, ~3–4 minutes.
    - Large branch (50+ files): ~1M–1.5M tokens, ~6–8 minutes.
-   - Adding `--relay <model>[:<effort>]` adds a second pass per slice (~2–5 extra minutes and extra tokens on the relay provider). Recommended for large or critical changes (see below).
+   - Adding `--with <model>[:<effort>][,...]` runs parallel secondary reviewers on `correctness` and `contracts` per slice (adds tokens on the secondary provider with minimal extra wall-clock time). Recommended for large or critical changes (see below).
 3. **Check readiness.** Check `git status` for uncommitted changes (Clueless reviews committed code only) and look for obvious WIP signs, TODOs, or failing tests. Warn the user before running.
 
 ## Running it
@@ -24,18 +24,18 @@ Run from inside the repository, in the background (do not poll in a loop), writi
 ```sh
 clueless review <branch> -o review.md
 clueless review --pr <number> -o review.md
-clueless review --pr <number> --model opus:high --relay astra:high -o review.md
+clueless review --pr <number> --model opus:high --with astra:medium -o review.md
 ```
 
 - **Prefer `--pr` when a PR exists:** fetches current head/base from `origin` and uses the PR description as intent.
 - **Watch startup warnings:** without `--pr`, Clueless never fetches. If it warns the local base is stale, stop, fetch or use `--pr`, and re-run.
-- **Stick to defaults** (`opus`, `medium` effort). Only pass `--model sonnet` on small simple changes, and never pass other `--model` overrides, `--reasoning`, `--only`, `--include-low`, `--concurrency`, `--fresh-intent`, `--no-synthesis`, or `--debug` unless the user asks for them.
-- **Recommend `--relay` for large or critical changes.** A relay is a second pass that checks the invariants the first pass assumed were safe. It catches bugs the first pass misses, such as races and silent partial failures. Recommend it when either of these holds:
+- **Stick to defaults** (`opus`, `medium` effort; orchestration uses Sonnet for Plan/Dedupe and Opus for Verify/Synthesis when Claude is active, or Sol/Astra for Codex-only runs). Only pass `--model sonnet` on small simple changes, and never pass other `--model` overrides, `--reasoning`, `--only`, `--include-low`, `--concurrency`, `--fresh-intent`, `--no-synthesis`, or `--debug` unless the user asks for them.
+- **Recommend `--with` for large or critical changes.** Running a second model family in parallel on `correctness` and `contracts` catches blind spots such as concurrency races and silent partial failures without waiting for a sequential second pass. Recommend it when either of these holds:
   - The branch is large (50+ files).
   - The change touches critical code, even in a small PR. Examples: auth, permissions, payments, migrations, concurrency, locking, or code that merges, moves or deletes data.
 
-  Skip the relay for small, trivial changes. Include the relay in the cost estimate you give before running. If the user says yes to the review, that covers the relay.
-- **Model and relay syntax:** `--model` and `--relay` accept `<model>[:<effort>]` with efforts `low`, `medium`, `high`, `xhigh`, `max` and aliases `opus`, `fable`, `sonnet`, `haiku` (Claude) or `astra`, `sol`, `terra`, `luna` (Codex, requires logged-in Codex CLI). For a relay review, default to `--model opus:high --relay astra:high` unless the user specifies other models. If the Codex CLI is not logged in, use a Claude model, such as `--relay opus:high`. `--relay` requires `correctness` or `contracts` (cannot pair with `--only structure`).
+  Skip `--with` for small, trivial changes. Include the secondary reviewer in the cost estimate you give before running. If the user says yes to the review, that covers `--with`.
+- **Model and `--with` syntax:** `--model` and `--with` accept `<model>[:<effort>]` (`--with` also accepts comma-separated lists or repeated flags) with efforts `low`, `medium`, `high`, `xhigh`, `max` and aliases `opus`, `fable`, `sonnet`, `haiku` (Claude) or `astra`, `sol`, `terra`, `luna` (Codex, requires logged-in Codex CLI). The primary `--model` owns `structure` alongside the slice lenses, while `--with` models run `correctness` and `contracts` per slice in parallel. For a multi-model review, default to `--model opus:high --with astra:medium` unless the user specifies other models. If the Codex CLI is not logged in, fall back to a Claude model (such as `--with opus:high`) or a single-model review. `--with` requires at least one slice lens (cannot pair with `--only structure`).
 
 ### Writing `--intent`
 

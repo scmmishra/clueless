@@ -177,6 +177,12 @@ export class ProgressView {
     this.renderBoard();
   }
 
+  addBoardTask(task: { key: string; label: string; group?: string }): void {
+    if (!this.board || this.board.entries.has(task.key)) return;
+    this.board.entries.set(task.key, { label: task.label, group: task.group, status: "queued" });
+    if (this.animated) this.renderBoard();
+  }
+
   // Without an outcome, the stage row sums the task counts and says how many sessions ran.
   endBoard(outcome?: Outcome): void {
     const board = this.board;

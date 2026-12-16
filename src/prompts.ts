@@ -8,7 +8,6 @@ export const OUTPUT_CONTRACT_FILE = "shared/output-contract.md";
 export const SYNTHESIS_PROMPT_FILE = "shared/synthesis.md";
 export const WRITING_RULES_FILE = "shared/writing.md";
 export const PLAN_PROMPT_FILE = "stages/plan.md";
-export const RELAY_PROMPT_FILE = "stages/relay.md";
 export const DEDUPE_PROMPT_FILE = "stages/dedupe.md";
 export const VERIFY_PROMPT_FILE = "stages/verify.md";
 
@@ -44,10 +43,6 @@ export function loadReviewerPrompt(lens: ReviewerLens): string {
 
 export function loadPlanPrompt(): string {
   return promptFile(PLAN_PROMPT_FILE);
-}
-
-export function loadRelayPrompt(): string {
-  return promptFile(RELAY_PROMPT_FILE);
 }
 
 export function loadDedupePrompt(): string {

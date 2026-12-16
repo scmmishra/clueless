@@ -8,9 +8,11 @@ import {
   outputSchema,
   recordOpenedFile,
   sessionEffort,
+  type Prerequisite,
+  type ProviderAdapter,
   type SessionInput,
   type SessionResult,
-} from "./agent.ts";
+} from "../session.ts";
 
 const CODEX_LOGIN_TIMEOUT_MS = 10_000;
 
@@ -70,6 +72,21 @@ export async function codexLoggedIn(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+export function codexPrerequisites(): Prerequisite[] {
+  return [
+    {
+      name: "Codex CLI",
+      fix: "Install Codex CLI and make sure `codex` is on your PATH.",
+      check: async () => codexExecutable() !== undefined,
+    },
+    {
+      name: "Codex login",
+      fix: "Run `codex login`, or set OPENAI_API_KEY.",
+      check: codexLoggedIn,
+    },
+  ];
 }
 
 // OpenAI strict JSON Schema requires every object property to appear in `required`, optional fields to allow `null`,
@@ -436,3 +453,9 @@ export async function runCodexSession<T extends z.ZodType>(
     });
   }
 }
+
+export const codexProvider: ProviderAdapter = {
+  id: "codex",
+  prerequisites: codexPrerequisites,
+  runSession: (input) => runCodexSession(input),
+};

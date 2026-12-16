@@ -1,11 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
-  AssumedSafeEntrySchema,
   CandidateGroupSchema,
   DedupeOutputSchema,
   DropReasonSchema,
   FindingSchema,
-  LedgerReviewerOutputSchema,
   ReviewerOutputSchema,
   ReviewPlanModelSchema,
   SliceSchema,
@@ -45,26 +43,9 @@ describe("FindingSchema", () => {
   });
 });
 
-describe("AssumedSafeEntrySchema and reviewer output schemas", () => {
-  const entry = {
-    area: "concurrency",
-    location: "src/cache.ts:10-20",
-    claim: "Two writes cannot corrupt the index.",
-    whyAssumedSafe: "Writes acquire the table lock first.",
-  };
-
-  test("accepts valid assumedSafe entries on LedgerReviewerOutputSchema and findings-only on ReviewerOutputSchema", () => {
-    expect(AssumedSafeEntrySchema.safeParse(entry).success).toBe(true);
+describe("ReviewerOutputSchema", () => {
+  test("accepts a findings array", () => {
     expect(ReviewerOutputSchema.safeParse({ findings: [] }).success).toBe(true);
-    expect(LedgerReviewerOutputSchema.safeParse({ findings: [], assumedSafe: [] }).success).toBe(true);
-    expect(LedgerReviewerOutputSchema.safeParse({ findings: [], assumedSafe: [entry] }).success).toBe(true);
-  });
-
-  test("rejects an assumedSafe entry with a missing or empty field", () => {
-    const { whyAssumedSafe: _missing, ...withoutWhy } = entry;
-    expect(AssumedSafeEntrySchema.safeParse(withoutWhy).success).toBe(false);
-    expect(AssumedSafeEntrySchema.safeParse({ ...entry, claim: "" }).success).toBe(false);
-    expect(LedgerReviewerOutputSchema.safeParse({ findings: [] }).success).toBe(false);
   });
 });
 

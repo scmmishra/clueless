@@ -11,10 +11,9 @@ import {
   stripNullFields,
   toStrictOpenAISchema,
   type CodexExecParams,
-} from "../src/codex.ts";
+} from "../src/providers/codex.ts";
 import {
   DedupeOutputSchema,
-  LedgerReviewerOutputSchema,
   ReviewerOutputSchema,
   ReviewPlanModelSchema,
   SynthesisOutputSchema,
@@ -46,7 +45,6 @@ describe("toStrictOpenAISchema and stripNullFields", () => {
   test("converts every Clueless output schema into strict OpenAI JSON Schema", () => {
     for (const schema of [
       ReviewerOutputSchema,
-      LedgerReviewerOutputSchema,
       ReviewPlanModelSchema,
       DedupeOutputSchema,
       VerifierOutputSchema,

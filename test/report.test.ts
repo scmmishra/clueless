@@ -147,13 +147,20 @@ describe("report", () => {
     expect(readingGuide({ unverified: 0 })).not.toContain("judgement");
   });
 
-  test("does not claim every finding was checked when a verifier failed", () => {
+  test("does not claim every finding was checked when a verifier failed, and warns prominently", () => {
     expect(readingGuide({ unverified: 0 })).toContain("A verifier checked each finding against the code.");
     const unverified = { ...group, verdict: "unverified" as const, verificationNote: "Kept unverified because its verification session failed." };
     const markdown = report([unverified, hiddenLow]);
+    expect(markdown).toContain("**Warning: 1 candidate could not be verified — see Limitations.**");
+    expect(markdown).toContain("1 finding (incomplete review: 1 candidate unverified — see Limitations).");
     expect(markdown).toContain("except the ones kept unverified");
     expect(markdown).toContain("**Not verified:** Kept unverified");
     expect(markdown).toContain("Verified 1 candidate: 0 shown, 1 low hidden. 1 candidate kept unverified.");
+
+    const allUnverifiedMarkdown = report([unverified]);
+    expect(allUnverifiedMarkdown).toContain(
+      "**Warning: verification failed for all 1 candidate. Findings below are raw, unverified candidates — see Limitations.**",
+    );
   });
 
   test("names the run in the header, so a saved report says which run to label", () => {
@@ -351,6 +358,25 @@ describe("yaml report", () => {
     expect(yaml.slices).toBeUndefined();
     expect(yaml.verification).toBeUndefined();
     expect(yaml.limitations).toEqual([]);
+  });
+
+  test("records unverified_candidates in incomplete when verifiers fail", () => {
+    const unverified = {
+      ...group,
+      verdict: "unverified" as const,
+      verificationNote: "Kept unverified because its verification session failed.",
+    };
+    const yaml = parse(input([unverified]));
+    expect(yaml.incomplete).toEqual({ unverified_candidates: 1 });
+
+    const combined = parse({
+      ...input([unverified]),
+      lensResults: [
+        { taskId: "correctness", reviewerId: "correctness", status: "completed", findings: [finding] },
+        { taskId: "contracts", reviewerId: "contracts", status: "failed", error: "timed out" },
+      ],
+    });
+    expect(combined.incomplete).toEqual({ failed_tasks: 1, total_tasks: 2, unverified_candidates: 1 });
   });
 });
 

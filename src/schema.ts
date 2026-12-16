@@ -35,20 +35,8 @@ export const FindingSchema = z.object({
 // What a reviewer session returns. Clueless assigns id, reviewerId and locationNote afterwards.
 export const ReviewerFindingSchema = FindingSchema.omit({ id: true, reviewerId: true, locationNote: true });
 
-// A concrete, falsifiable invariant the reviewer relied on to leave a path unflagged.
-export const AssumedSafeEntrySchema = z.object({
-  area: z.string().min(1),
-  location: z.string().min(1),
-  claim: z.string().min(1),
-  whyAssumedSafe: z.string().min(1),
-});
-
 export const ReviewerOutputSchema = z.object({
   findings: z.array(ReviewerFindingSchema),
-});
-
-export const LedgerReviewerOutputSchema = ReviewerOutputSchema.extend({
-  assumedSafe: z.array(AssumedSafeEntrySchema),
 });
 
 export const PrioritySchema = z.enum(["high", "medium", "low"]);
@@ -155,13 +143,11 @@ export const VerifierOutputSchema = z.object({
 
 export type LineRange = z.infer<typeof LineRangeSchema>;
 export type ReviewerFinding = z.infer<typeof ReviewerFindingSchema>;
-export type AssumedSafeEntry = z.infer<typeof AssumedSafeEntrySchema>;
 export type Priority = z.infer<typeof PrioritySchema>;
 // The pull request the author's description came from.
 export type PullRequestRef = { number: number; url: string; headCommit: string };
 export type Finding = z.infer<typeof FindingSchema>;
 export type ReviewerOutput = z.infer<typeof ReviewerOutputSchema>;
-export type LedgerReviewerOutput = z.infer<typeof LedgerReviewerOutputSchema>;
 export type Level = z.infer<typeof LevelSchema>;
 // Clueless derives a group's level from its source findings, so no session writes it.
 export type CompiledGroup = z.infer<typeof CompiledGroupSchema> & { level: Level };

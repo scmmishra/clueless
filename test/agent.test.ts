@@ -2,7 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import type { Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { extractReadPaths, isInsideDir, recordOpenedFile, runSession, twoTurnPrompt, type SessionStats } from "../src/agent.ts";
-import * as codex from "../src/codex.ts";
+import { codexProvider } from "../src/providers/codex.ts";
 
 const OutputSchema = z.object({ items: z.array(z.string()) });
 
@@ -221,14 +221,14 @@ describe("runSession provider dispatch", () => {
   let spy: ReturnType<typeof spyOn> | undefined;
   afterEach(() => spy?.mockRestore());
 
-  test("routes codex models to runCodexSession", async () => {
-    spy = spyOn(codex, "runCodexSession").mockResolvedValue({
+  test("routes codex models through codexProvider", async () => {
+    spy = spyOn(codexProvider, "runSession").mockResolvedValue({
       output: { items: ["from-codex"] },
       costUsd: 0,
       durationMs: 12,
     });
     const res = await runSession({
-      name: "relay",
+      name: "astra:correctness",
       systemPrompt: "sys",
       prompt: "prompt",
       schema: OutputSchema,

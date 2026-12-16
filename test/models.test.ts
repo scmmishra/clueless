@@ -8,13 +8,19 @@ import {
   MODEL_NAMES,
   OPUS_MODEL,
   parseModelSpec,
+  parseModelSpecList,
+  PROVIDER_METADATA,
+  PROVIDER_PREFERENCE,
   providerForModel,
+  providerMetadata,
+  selectOrchestrationProvider,
+  shortModelLabel,
   SOL_MODEL,
   SONNET_MODEL,
   TERRA_MODEL,
 } from "../src/models.ts";
 
-describe("MODEL_NAMES and providerForModel", () => {
+describe("MODEL_NAMES and provider metadata", () => {
   test("maps all short aliases to their expected full IDs", () => {
     expect(MODEL_NAMES).toEqual({
       opus: OPUS_MODEL,
@@ -32,22 +38,58 @@ describe("MODEL_NAMES and providerForModel", () => {
     expect(LUNA_MODEL).toBe("gpt-6-luna");
   });
 
-  test("identifies claude and codex providers from model IDs", () => {
+  test("identifies providers from model IDs and aliases", () => {
     expect(providerForModel("claude-opus-5-5")).toBe("claude");
     expect(providerForModel("claude-sonnet-5-5")).toBe("claude");
+    expect(providerForModel("opus")).toBe("claude");
     expect(providerForModel("gpt-6.3-astra")).toBe("codex");
     expect(providerForModel("gpt-6.2-sol")).toBe("codex");
     expect(providerForModel("gpt-6.1-terra")).toBe("codex");
     expect(providerForModel("gpt-6-luna")).toBe("codex");
+    expect(providerForModel("astra")).toBe("codex");
     expect(providerForModel("gpt-5.4")).toBe("codex");
     expect(providerForModel("o3")).toBe("codex");
     expect(providerForModel("o3-pro")).toBe("codex");
     expect(providerForModel("o4-mini")).toBe("codex");
     expect(() => providerForModel("llama-3")).toThrow("Unsupported model");
   });
+
+  test("exposes orchestration tiers and capabilities per provider", () => {
+    expect(PROVIDER_PREFERENCE).toEqual(["claude", "codex"]);
+    expect(PROVIDER_METADATA.map((p) => p.id)).toEqual(["claude", "codex"]);
+    expect(providerMetadata("claude")).toMatchObject({
+      supportsPromptCacheWarmup: true,
+      supportsMcpTools: true,
+      orchestration: {
+        fast: { model: SONNET_MODEL, effort: "medium" },
+        strong: { model: OPUS_MODEL, effort: "medium" },
+      },
+    });
+    expect(providerMetadata("codex")).toMatchObject({
+      supportsPromptCacheWarmup: false,
+      supportsMcpTools: false,
+      orchestration: {
+        fast: { model: SOL_MODEL, effort: "medium" },
+        strong: { model: ASTRA_MODEL, effort: "medium" },
+      },
+    });
+  });
+
+  test("shortModelLabel resolves aliases and keeps full IDs unchanged", () => {
+    expect(shortModelLabel(OPUS_MODEL)).toBe("opus");
+    expect(shortModelLabel(ASTRA_MODEL)).toBe("astra");
+    expect(shortModelLabel("gpt-5.4")).toBe("gpt-5.4");
+  });
+
+  test("selectOrchestrationProvider follows preference order across active providers", () => {
+    expect(selectOrchestrationProvider(new Set(["claude"]))).toBe("claude");
+    expect(selectOrchestrationProvider(new Set(["codex"]))).toBe("codex");
+    expect(selectOrchestrationProvider(new Set(["codex", "claude"]))).toBe("claude");
+    expect(selectOrchestrationProvider(new Set(["codex", "claude"]), ["codex", "claude"])).toBe("codex");
+  });
 });
 
-describe("parseModelSpec", () => {
+describe("parseModelSpec and parseModelSpecList", () => {
   test("parses aliases and full IDs with or without :effort", () => {
     expect(parseModelSpec("opus")).toEqual({ model: OPUS_MODEL, provider: "claude" });
     expect(parseModelSpec("astra")).toEqual({ model: ASTRA_MODEL, provider: "codex" });
@@ -73,5 +115,15 @@ describe("parseModelSpec", () => {
     }
     expect(() => parseModelSpec("gpt")).toThrow("Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna");
     expect(() => parseModelSpec("opus:extreme")).toThrow(`Choose from ${EFFORT_LEVELS.join(", ")}`);
+  });
+
+  test("parses comma-separated model lists and rejects empty items", () => {
+    expect(parseModelSpecList("astra:medium, sonnet:high")).toEqual([
+      { model: ASTRA_MODEL, provider: "codex", effort: "medium" },
+      { model: SONNET_MODEL, provider: "claude", effort: "high" },
+    ]);
+    for (const bad of ["", "  ", "opus,", ",astra", "opus, ,astra"]) {
+      expect(() => parseModelSpecList(bad)).toThrow("Invalid model list");
+    }
   });
 });

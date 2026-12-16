@@ -9,43 +9,125 @@ export const SOL_MODEL = "gpt-6.2-sol";
 export const TERRA_MODEL = "gpt-6.1-terra";
 export const LUNA_MODEL = "gpt-6-luna";
 
-export const MODEL_NAMES: Record<string, string> = {
-  opus: OPUS_MODEL,
-  fable: FABLE_MODEL,
-  sonnet: SONNET_MODEL,
-  haiku: HAIKU_MODEL,
-  astra: ASTRA_MODEL,
-  sol: SOL_MODEL,
-  terra: TERRA_MODEL,
-  luna: LUNA_MODEL,
+// Adding a new provider family (such as Antigravity with `neon` and `carbon`) starts by adding its ProviderId
+// and ProviderMetadata entry here, then registering its runtime adapter in src/providers/index.ts.
+export type ProviderId = "claude" | "codex";
+export type ModelProvider = ProviderId;
+
+export type StageModelConfig = {
+  model: string;
+  effort: EffortLevel;
 };
+
+export type OrchestrationModels = {
+  fast: StageModelConfig;
+  strong: StageModelConfig;
+};
+
+export type ProviderMetadata = {
+  id: ProviderId;
+  aliases: Readonly<Record<string, string>>;
+  matchesModelId: (model: string) => boolean;
+  orchestration: OrchestrationModels;
+  supportsPromptCacheWarmup: boolean;
+  supportsMcpTools: boolean;
+};
+
+export const PROVIDER_PREFERENCE: readonly ProviderId[] = ["claude", "codex"];
+
+export const PROVIDER_METADATA: readonly ProviderMetadata[] = [
+  {
+    id: "claude",
+    aliases: {
+      opus: OPUS_MODEL,
+      fable: FABLE_MODEL,
+      sonnet: SONNET_MODEL,
+      haiku: HAIKU_MODEL,
+    },
+    matchesModelId: (model) => model.startsWith("claude-") && model.length > "claude-".length,
+    orchestration: {
+      fast: { model: SONNET_MODEL, effort: "medium" },
+      strong: { model: OPUS_MODEL, effort: "medium" },
+    },
+    supportsPromptCacheWarmup: true,
+    supportsMcpTools: true,
+  },
+  {
+    id: "codex",
+    aliases: {
+      astra: ASTRA_MODEL,
+      sol: SOL_MODEL,
+      terra: TERRA_MODEL,
+      luna: LUNA_MODEL,
+    },
+    matchesModelId: (model) =>
+      model === "o3" ||
+      (model.startsWith("gpt-") && model.length > "gpt-".length) ||
+      ((model.startsWith("o3-") || model.startsWith("o4-")) && model.length > 3),
+    orchestration: {
+      fast: { model: SOL_MODEL, effort: "medium" },
+      strong: { model: ASTRA_MODEL, effort: "medium" },
+    },
+    supportsPromptCacheWarmup: false,
+    supportsMcpTools: false,
+  },
+];
+
+export const MODEL_NAMES: Record<string, string> = Object.assign(
+  {},
+  ...PROVIDER_METADATA.map((provider) => provider.aliases),
+);
 
 export const EFFORT_LEVELS: readonly EffortLevel[] = ["low", "medium", "high", "xhigh", "max"];
 
-export type ModelProvider = "claude" | "codex";
-
 export type ModelSpec = {
   model: string;
-  provider: ModelProvider;
+  provider: ProviderId;
   effort?: EffortLevel;
 };
 
-function isCodexModelId(model: string): boolean {
-  return model.startsWith("gpt-") || model === "o3" || model.startsWith("o3-") || model.startsWith("o4-");
+const METADATA_BY_ID = new Map<ProviderId, ProviderMetadata>(PROVIDER_METADATA.map((provider) => [provider.id, provider]));
+
+export function providerMetadata(id: ProviderId): ProviderMetadata {
+  const metadata = METADATA_BY_ID.get(id);
+  if (!metadata) throw new Error(`Unknown provider ${id}.`);
+  return metadata;
+}
+
+function matchesProviderAlias(provider: ProviderMetadata, model: string): boolean {
+  return Object.hasOwn(provider.aliases, model) || Object.values(provider.aliases).includes(model);
+}
+
+export function providerForModel(model: string): ProviderId {
+  for (const provider of PROVIDER_METADATA) {
+    if (matchesProviderAlias(provider, model) || provider.matchesModelId(model)) {
+      return provider.id;
+    }
+  }
+  throw new Error(`Unsupported model ${model}.`);
+}
+
+export function shortModelLabel(model: string): string {
+  for (const [alias, fullModel] of Object.entries(MODEL_NAMES)) {
+    if (fullModel === model) return alias;
+  }
+  return model;
+}
+
+export function selectOrchestrationProvider(
+  activeProviders: ReadonlySet<ProviderId>,
+  preference: readonly ProviderId[] = PROVIDER_PREFERENCE,
+): ProviderId {
+  for (const id of preference) {
+    if (activeProviders.has(id)) return id;
+  }
+  const firstActive = activeProviders.values().next().value;
+  if (firstActive !== undefined) return firstActive;
+  return preference[0] ?? PROVIDER_PREFERENCE[0]!;
 }
 
 function isSupportedModelId(model: string): boolean {
-  if (model.startsWith("claude-")) return model.length > "claude-".length;
-  if (model === "o3") return true;
-  if (model.startsWith("gpt-")) return model.length > "gpt-".length;
-  if (model.startsWith("o3-") || model.startsWith("o4-")) return model.length > 3;
-  return false;
-}
-
-export function providerForModel(model: string): ModelProvider {
-  if (model.startsWith("claude-")) return "claude";
-  if (isCodexModelId(model)) return "codex";
-  throw new Error(`Unsupported model ${model}.`);
+  return PROVIDER_METADATA.some((provider) => provider.matchesModelId(model));
 }
 
 export function parseModelSpec(raw: string): ModelSpec {
@@ -54,7 +136,7 @@ export function parseModelSpec(raw: string): ModelSpec {
     throw new Error(`Invalid model spec "${raw}". Use <model> or <model>:<effort>.`);
   }
   const [name, rawEffort] = parts as [string, string | undefined];
-  const model = MODEL_NAMES[name] ?? (isSupportedModelId(name) ? name : undefined);
+  const model = Object.hasOwn(MODEL_NAMES, name) ? MODEL_NAMES[name] : isSupportedModelId(name) ? name : undefined;
   if (!model) {
     const names = Object.keys(MODEL_NAMES).join(", ");
     throw new Error(`Choose from ${names}, or a full model ID such as ${OPUS_MODEL} or ${ASTRA_MODEL}.`);
@@ -68,4 +150,12 @@ export function parseModelSpec(raw: string): ModelSpec {
   }
   const provider = providerForModel(model);
   return { model, provider, ...(effort ? { effort } : {}) };
+}
+
+export function parseModelSpecList(raw: string): ModelSpec[] {
+  const tokens = raw.split(",").map((part) => part.trim());
+  if (tokens.length === 0 || tokens.some((token) => token.length === 0)) {
+    throw new Error(`Invalid model list "${raw}". Use comma-separated <model>[:<effort>] specs.`);
+  }
+  return tokens.map(parseModelSpec);
 }
