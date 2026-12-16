@@ -74,6 +74,7 @@ describe("MODEL_NAMES and provider metadata", () => {
     expect(providerMetadata("claude")).toMatchObject({
       supportsPromptCacheWarmup: true,
       supportsMcpTools: true,
+      reportsCost: true,
       orchestration: {
         fast: { model: SONNET_MODEL, effort: "medium" },
         strong: { model: OPUS_MODEL, effort: "medium" },
@@ -82,6 +83,7 @@ describe("MODEL_NAMES and provider metadata", () => {
     expect(providerMetadata("codex")).toMatchObject({
       supportsPromptCacheWarmup: false,
       supportsMcpTools: false,
+      reportsCost: false,
       orchestration: {
         fast: { model: SOL_MODEL, effort: "medium" },
         strong: { model: ASTRA_MODEL, effort: "medium" },
@@ -90,6 +92,7 @@ describe("MODEL_NAMES and provider metadata", () => {
     expect(providerMetadata("antigravity")).toMatchObject({
       supportsPromptCacheWarmup: false,
       supportsMcpTools: false,
+      reportsCost: false,
       orchestration: {
         fast: { model: CARBON_MODEL, effort: "medium" },
         strong: { model: NEON_MODEL, effort: "medium" },

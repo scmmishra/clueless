@@ -75,6 +75,8 @@ export type ReviewTask = {
   group: string;
   lens: Lens;
   reviewerId: ReviewerId;
+  // The tag of the reviewer that runs the task, such as opus. Absent when the caller passes no reviewers.
+  reviewerTag?: string;
   profile?: SessionProfile;
   slice?: Slice;
   diffPath?: string;
@@ -100,6 +102,7 @@ export function buildReviewTasks(
 
   if (!reviewers || reviewers.length <= 1) {
     const profile = reviewers?.[0]?.profile;
+    const reviewerTag = reviewers?.[0]?.tag;
     const sliceTasks = plan.slices.flatMap((slice) =>
       sliceLenses.map((lens) => ({
         id: `${prefix}${single ? lens.id : `slice:${slice.id}:${lens.id}`}`,
@@ -108,6 +111,7 @@ export function buildReviewTasks(
         lens,
         reviewerId: lens.id,
         ...(profile ? { profile } : {}),
+        ...(reviewerTag ? { reviewerTag } : {}),
         slice,
         diffPath: options.sliceDiffs?.get(slice.id),
       })),
@@ -119,6 +123,7 @@ export function buildReviewTasks(
       lens,
       reviewerId: lens.id,
       ...(profile ? { profile } : {}),
+      ...(reviewerTag ? { reviewerTag } : {}),
     }));
     return [...sliceTasks, ...branchTasks];
   }
@@ -128,9 +133,10 @@ export function buildReviewTasks(
       sliceLenses.map((lens) => ({
         id: `${prefix}${single ? `${reviewer.tag}:${lens.id}` : `slice:${slice.id}:${reviewer.tag}:${lens.id}`}`,
         label: lens.id,
-        group: `${reviewer.tag} · ${single ? SINGLE_SLICE_GROUP : slice.name}`,
+        group: single ? SINGLE_SLICE_GROUP : slice.name,
         lens,
         reviewerId: `${reviewer.tag}/${lens.id}`,
+        reviewerTag: reviewer.tag,
         profile: reviewer.profile,
         slice,
         diffPath: options.sliceDiffs?.get(slice.id),
@@ -143,9 +149,10 @@ export function buildReviewTasks(
       branchLenses.map((lens) => ({
         id: `${prefix}${reviewer.tag}:${lens.id}`,
         label: lens.id,
-        group: `${reviewer.tag} · ${BRANCH_GROUP}`,
+        group: BRANCH_GROUP,
         lens,
         reviewerId: `${reviewer.tag}/${lens.id}`,
+        reviewerTag: reviewer.tag,
         profile: reviewer.profile,
       })),
     );

@@ -128,11 +128,11 @@ function fullInput(): ReportInput {
       ],
     },
     sessions: [
-      { name: "plan", turns: 2, tokens: 1000, costUsd: 0.1 },
-      { name: "slice:cache:correctness", turns: 4, tokens: 2000, costUsd: 0.2 },
-      { name: "dedupe", turns: 1, tokens: 500, costUsd: 0.05 },
-      { name: "verify-1", turns: 3, tokens: 800, costUsd: 0.1 },
-      { name: "verify-2", turns: 3, tokens: 800, costUsd: 0.05 },
+      { name: "plan", turns: 2, tokens: 1000, costUsd: 0.1, model: "claude-opus-5-5", priced: true },
+      { name: "slice:cache:correctness", turns: 4, tokens: 2000, costUsd: 0.2, model: "claude-opus-5-5", priced: true },
+      { name: "dedupe", turns: 1, tokens: 500, costUsd: 0.05, model: "claude-opus-5-5", priced: true },
+      { name: "verify-1", turns: 3, tokens: 800, costUsd: 0.1, model: "claude-opus-5-5", priced: true },
+      { name: "verify-2", turns: 3, tokens: 800, costUsd: 0.05, model: "claude-opus-5-5", priced: true },
     ],
     reviewerSetup: "claude-opus-5-5 · medium effort",
   };
@@ -256,11 +256,11 @@ describe("markdown report", () => {
       ...fullInput(),
       verify: { ...fullInput().verify, errors: ["verify-recheck-2: timed out"] },
       sessions: [
-        { name: "verify-recheck-10", turns: 1, tokens: 100, costUsd: 0.01 },
-        { name: "verify-10", turns: 1, tokens: 100, costUsd: 0.01 },
-        { name: "verify-recheck-1", turns: 1, tokens: 100, costUsd: 0.01 },
-        { name: "verify-2", turns: 1, tokens: 100, costUsd: 0.01 },
-        { name: "verify-1", turns: 1, tokens: 100, costUsd: 0.01 },
+        { name: "verify-recheck-10", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
+        { name: "verify-10", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
+        { name: "verify-recheck-1", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
+        { name: "verify-2", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
+        { name: "verify-1", turns: 1, tokens: 100, costUsd: 0.01, model: "claude-opus-5-5", priced: true },
       ],
     });
     expect(markdown).toContain(

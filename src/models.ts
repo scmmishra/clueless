@@ -34,6 +34,8 @@ export type ProviderMetadata = {
   orchestration: OrchestrationModels;
   supportsPromptCacheWarmup: boolean;
   supportsMcpTools: boolean;
+  // False when the provider's sessions report no cost. Their cost reads as $0, which is unknown, not free.
+  reportsCost: boolean;
 };
 
 export const PROVIDER_PREFERENCE: readonly ProviderId[] = ["claude", "codex", "antigravity"];
@@ -54,6 +56,7 @@ export const PROVIDER_METADATA: readonly ProviderMetadata[] = [
     },
     supportsPromptCacheWarmup: true,
     supportsMcpTools: true,
+    reportsCost: true,
   },
   {
     id: "codex",
@@ -73,6 +76,7 @@ export const PROVIDER_METADATA: readonly ProviderMetadata[] = [
     },
     supportsPromptCacheWarmup: false,
     supportsMcpTools: false,
+    reportsCost: false,
   },
   {
     id: "antigravity",
@@ -88,6 +92,7 @@ export const PROVIDER_METADATA: readonly ProviderMetadata[] = [
     },
     supportsPromptCacheWarmup: false,
     supportsMcpTools: false,
+    reportsCost: false,
   },
 ];
 

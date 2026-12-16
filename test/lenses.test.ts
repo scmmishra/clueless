@@ -195,24 +195,31 @@ describe("buildReviewTasks", () => {
     ]);
   });
 
+  test("tags every task with a single reviewer's tag", () => {
+    const reviewers = buildReviewerSpecs({ model: OPUS_MODEL, effort: "high" });
+    const tasks = buildReviewTasks(plan([slice("all", ["app.ts"])]), { reviewers });
+    expect(tasks.map((task) => task.reviewerTag)).toEqual(["opus", "opus", "opus"]);
+  });
+
   test("fans out slice lenses across multiple reviewers while keeping structure on primary only", () => {
     const reviewers = buildReviewerSpecs(
       { model: OPUS_MODEL, effort: "high" },
       [{ model: ASTRA_MODEL, effort: "medium" }],
     );
     const singleSliceTasks = buildReviewTasks(plan([slice("all", ["app.ts"])]), { reviewers });
-    expect(singleSliceTasks.map(({ id, label, group, reviewerId, profile }) => ({
+    expect(singleSliceTasks.map(({ id, label, group, reviewerId, reviewerTag, profile }) => ({
       id,
       label,
       group,
       reviewerId,
+      reviewerTag,
       model: profile?.model,
     }))).toEqual([
-      { id: "opus:correctness", label: "correctness", group: "opus · Slice", reviewerId: "opus/correctness", model: OPUS_MODEL },
-      { id: "opus:contracts", label: "contracts", group: "opus · Slice", reviewerId: "opus/contracts", model: OPUS_MODEL },
-      { id: "astra:correctness", label: "correctness", group: "astra · Slice", reviewerId: "astra/correctness", model: ASTRA_MODEL },
-      { id: "astra:contracts", label: "contracts", group: "astra · Slice", reviewerId: "astra/contracts", model: ASTRA_MODEL },
-      { id: "opus:structure", label: "structure", group: "opus · Whole branch", reviewerId: "opus/structure", model: OPUS_MODEL },
+      { id: "opus:correctness", label: "correctness", group: "Slice", reviewerId: "opus/correctness", reviewerTag: "opus", model: OPUS_MODEL },
+      { id: "opus:contracts", label: "contracts", group: "Slice", reviewerId: "opus/contracts", reviewerTag: "opus", model: OPUS_MODEL },
+      { id: "astra:correctness", label: "correctness", group: "Slice", reviewerId: "astra/correctness", reviewerTag: "astra", model: ASTRA_MODEL },
+      { id: "astra:contracts", label: "contracts", group: "Slice", reviewerId: "astra/contracts", reviewerTag: "astra", model: ASTRA_MODEL },
+      { id: "opus:structure", label: "structure", group: "Whole branch", reviewerId: "opus/structure", reviewerTag: "opus", model: OPUS_MODEL },
     ]);
 
     const twoSlicesTasks = buildReviewTasks(plan([slice("billing", ["b.ts"]), slice("api", ["a.ts"])]), { reviewers });

@@ -18,6 +18,7 @@ import {
   providerForModel,
   providerMetadata,
   selectOrchestrationProvider,
+  shortModelLabel,
   type ModelSpec,
   type ProviderId,
 } from "./models.ts";
@@ -66,13 +67,13 @@ import {
   writeSliceDiffs,
   type AuthorDescription,
 } from "./pipeline/plan.ts";
-import { verifyCandidates, batchCandidates, type VerifyResult } from "./pipeline/verify.ts";
+import { verifyCandidates, batchCandidates, type VerifyBatch, type VerifyResult } from "./pipeline/verify.ts";
 import { checkPrerequisites, prerequisitesFor } from "./pipeline/preflight.ts";
 import { reviewWarnings } from "./pipeline/warnings.ts";
 import { fetchPullRequest, findPullRequest, type PullRequest } from "./pipeline/pull-request.ts";
 import { DEFAULT_CURRENT_BRANCH, prepare, removeActiveSnapshotsSync, removeSnapshots } from "./pipeline/prepare.ts";
-import { ProgressView } from "./progress.ts";
-import { formatCost, formatModelEffort, formatTokens, nounFor, plural } from "./format.ts";
+import { ProgressView, type Outcome } from "./progress.ts";
+import { formatCost, formatModelEffort, formatModelSpec, formatTokens, nounFor, plural } from "./format.ts";
 import { formatForStdout, renderReport, renderReportYaml, reportFormat, type ReportInput } from "./report.ts";
 import type { Finding, ReviewPlan, VerifiedGroup, VerifierItem } from "./schema.ts";
 import type { PreparedReview } from "./pipeline/prepare.ts";
@@ -555,14 +556,19 @@ async function reviewWithBoard(
   options: { label?: string; idPrefix?: string; skipWarmup?: boolean } = {},
 ): Promise<{ results: LensResult[]; sharedPrompt: string }> {
   const { label = "Review", idPrefix, skipWarmup } = options;
+  // The board is a table with one row per reviewer and one column per lens.
+  const rowByTag = new Map(reviewers.map((reviewer) => [reviewer.tag, formatModelSpec(reviewer.tag, reviewer.profile.effort)]));
   view.beginBoard(
     label,
     buildReviewTasks(plan, { lenses, sliceDiffs, idPrefix, reviewers }).map((task) => ({
       key: task.id,
       label: task.label,
       group: task.group,
+      row: task.reviewerTag === undefined ? undefined : rowByTag.get(task.reviewerTag),
+      column: task.lens.id,
     })),
     (count) => nounFor(count, "finding"),
+    { columns: lenses.map((lens) => lens.id) },
   );
   const review = await runLenses(prepared, plan, {
     lenses,
@@ -593,6 +599,7 @@ async function dedupeWithProgress(
   else {
     view.succeed(DEDUPE_SESSION, {
       count: dedupe.groups.length,
+      model: profileLabel(profile),
       unit: nounFor(dedupe.groups.length, "candidate"),
       detail: `from ${plural(findings.length, "finding")}`,
     });
@@ -610,20 +617,29 @@ async function verifyWithBoard(
   options: ReviewOptions,
 ): Promise<VerifyResult> {
   const findingsById = new Map(findings.map((finding) => [finding.id, finding]));
+  const batches = batchCandidates(dedupe.groups, findingsById);
+  // A recheck covers one candidate, and shows under the first pass batch that judged it.
+  const firstBatchOf = new Map(batches.flatMap((batch) => batch.candidates.map((candidate) => [candidate.id, batch.id] as const)));
+  const rechecks = new Set<string>();
   view.beginBoard(
     "Verify",
-    batchCandidates(dedupe.groups, findingsById).map((batch) => ({ key: batch.id, label: batch.id })),
+    batches.map((batch) => ({ key: batch.id, label: batchLabel(batch) })),
     () => "kept",
+    { model: profileLabel(profile) },
   );
   const verify = await verifyCandidates(prepared, dedupe.groups, findings, {
     sharedPrompt,
     profile,
     concurrency: options.concurrency,
     includeLow: options.includeLow,
-    onRecheckQueued: (batch) => view.addBoardTask({ key: batch.id, label: batch.id }),
-    onBatchStart: (batch) => view.start(batch.id, batch.id),
+    onRecheckQueued: (batch) => {
+      rechecks.add(batch.id);
+      const parent = batch.candidates[0] && firstBatchOf.get(batch.candidates[0].id);
+      view.addBoardTask({ key: batch.id, label: "↳ recheck", ...(parent ? { parent } : {}) });
+    },
+    onBatchStart: (batch) => view.start(batch.id, batchLabel(batch)),
     onBatchEnd: (batch, { kept, verdicts, error }) =>
-      error ? view.fail(batch.id, error) : view.succeed(batch.id, { count: kept, detail: verdictDetail(verdicts) }),
+      error ? view.fail(batch.id, error) : view.succeed(batch.id, verifyOutcome(batch, kept, verdicts, rechecks.has(batch.id))),
   });
   const { kept, dropped, unverified } = verify.stats;
   view.endBoard({
@@ -634,13 +650,36 @@ async function verifyWithBoard(
   return verify;
 }
 
-// What one verifier decided, such as "medium · dropped: speculative".
-function verdictDetail(verdicts: readonly VerifierItem[]): string {
-  const kept = verdicts.flatMap((verdict) => (verdict.verdict === "keep" && verdict.priority ? [verdict.priority] : []));
-  const dropped = verdicts.flatMap((verdict) =>
-    verdict.verdict === "drop" && verdict.dropReason ? [verdict.dropReason.replaceAll("_", " ")] : [],
-  );
-  return [kept.join(", "), dropped.length > 0 ? `dropped: ${dropped.join(", ")}` : ""].filter(Boolean).join(" · ");
+const CANDIDATE_LABEL_LENGTH = 25;
+
+// A candidate's id without its g1- style number, cut to fit its column.
+export function candidateLabel(id: string): string {
+  const name = id.replace(/^g\d+-/, "") || id;
+  return name.length > CANDIDATE_LABEL_LENGTH ? `${name.slice(0, CANDIDATE_LABEL_LENGTH - 1)}…` : name;
+}
+
+function batchLabel(batch: VerifyBatch): string {
+  const [only] = batch.candidates;
+  return batch.candidates.length === 1 && only ? candidateLabel(only.id) : plural(batch.candidates.length, "candidate");
+}
+
+// One candidate gets a tick or a cross and its priority or drop reason. A batch of several counts what it kept. A
+// recheck counts nothing itself, because its decision replaces the first pass decision.
+export function verifyOutcome(batch: VerifyBatch, kept: number, verdicts: readonly VerifierItem[], recheck: boolean): Outcome {
+  if (batch.candidates.length > 1) return { count: kept, detail: `${kept} kept · ${batch.candidates.length - kept} dropped` };
+  const [verdict] = verdicts;
+  if (!verdict) return recheck ? { detail: "no verdict" } : { count: kept, detail: "no verdict" };
+  return { passed: verdict.verdict === "keep", detail: verdictText(verdict) };
+}
+
+// Priority for a kept candidate, the drop reason for a dropped one. The tick or cross says which.
+function verdictText(verdict: VerifierItem): string {
+  if (verdict.verdict === "keep") return verdict.priority ? `${verdict.priority} priority` : "kept";
+  return verdict.dropReason ? verdict.dropReason.replaceAll("_", " ") : "dropped";
+}
+
+function profileLabel(profile: SessionProfile): string {
+  return formatModelSpec(shortModelLabel(profile.model), profile.effort);
 }
 
 // Skipped when there are too few shown groups to connect. Also skipped when dedupe failed: its fallback gives every
@@ -661,7 +700,8 @@ async function synthesizeWithProgress(
   if (synthesis.error) view.fail(SYNTHESIS_SESSION, synthesis.error);
   else {
     const items = synthesis.items.length;
-    view.succeed(SYNTHESIS_SESSION, items > 0 ? { count: items, unit: nounFor(items, "item") } : { detail: "nothing connects" });
+    const model = profileLabel(profile);
+    view.succeed(SYNTHESIS_SESSION, items > 0 ? { count: items, model, unit: nounFor(items, "item") } : { model, detail: "nothing connects" });
   }
   return synthesis;
 }
@@ -769,7 +809,8 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
     (result) => ({
       count: result.changedFiles.length,
       unit: nounFor(result.changedFiles.length, "file"),
-      detail: `${result.refs.currentBranch} vs ${result.refs.baseBranch}`,
+      // The pull request row already names the branches.
+      ...(target ? {} : { detail: `${result.refs.currentBranch} vs ${result.refs.baseBranch}` }),
     }),
   );
   for (const warning of await reviewWarnings(prepared)) view.warn(warning);
@@ -814,7 +855,13 @@ async function reviewAndReport(
     view.start(PLAN_SESSION, "Plan");
     try {
       plan = await resolvePlan(prepared, description, options, profiles.fast, recording, view);
-      view.succeed(PLAN_SESSION, { count: plan.slices.length, unit: nounFor(plan.slices.length, "slice"), detail: planDetail(plan) });
+      view.succeed(PLAN_SESSION, {
+        count: plan.slices.length,
+        // A reused plan ran no session.
+        ...(plan.reusedFromRun ? {} : { model: profileLabel(profiles.fast) }),
+        unit: nounFor(plan.slices.length, "slice"),
+        detail: planDetail(plan),
+      });
     } catch (error) {
       planError = error instanceof Error ? error.message : String(error);
       plan = planFromAuthor(prepared, description);
@@ -898,7 +945,7 @@ async function reviewAndReport(
       [
         ...(failed > 0 ? [`${plural(failed, "review task")} failed`] : []),
         formatTokens(view.tokens),
-        formatCost(view.costUsd),
+        ...(view.priced ? [formatCost(view.costUsd)] : []),
         ...(run ? [`run ${run.name}`] : []),
       ].join(" · "),
     );

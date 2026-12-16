@@ -12,8 +12,9 @@ import {
   SONNET_MODEL,
   TERRA_MODEL,
 } from "../src/agent.ts";
-import { createProgram, recordSafely, type Recording, type ReviewOptions } from "../src/cli.ts";
+import { candidateLabel, createProgram, recordSafely, verifyOutcome, type Recording, type ReviewOptions } from "../src/cli.ts";
 import type { ProgressView } from "../src/progress.ts";
+import type { CandidateGroup, VerifierItem } from "../src/schema.ts";
 
 async function parseReview(args: string[]): Promise<ReviewOptions | undefined> {
   let received: ReviewOptions | undefined;
@@ -228,5 +229,41 @@ describe("recordSafely", () => {
     expect(recordSafely(recording, view, locked)).toBeUndefined();
     expect(recordSafely(recording, view, () => "recorded")).toBe("recorded");
     expect(notes).toEqual(["Could not record this run: database is locked"]);
+  });
+});
+
+describe("verify board rows", () => {
+  const candidate = (id: string) => ({ id }) as CandidateGroup;
+  const verdict = (fields: Partial<VerifierItem>): VerifierItem => ({
+    candidateId: "g1-a",
+    verdict: "keep",
+    verificationNote: "Checked.",
+    ...fields,
+  });
+
+  test("names a candidate by its id without the group number, cut to fit", () => {
+    expect(candidateLabel("g3-advisory-lock-query-cache")).toBe("advisory-lock-query-cache");
+    expect(candidateLabel("group-6")).toBe("group-6");
+    expect(candidateLabel("g1-a-very-long-candidate-name-that-overflows")).toBe("a-very-long-candidate-na…");
+  });
+
+  test("marks one candidate with its decision and says its priority or drop reason", () => {
+    const batch = { id: "verify-1", candidates: [candidate("g1-a")] };
+    expect(verifyOutcome(batch, 1, [verdict({ priority: "medium" })], false)).toEqual({ passed: true, detail: "medium priority" });
+    expect(verifyOutcome(batch, 0, [verdict({ verdict: "drop", dropReason: "rare_or_guarded" })], false)).toEqual({
+      passed: false,
+      detail: "rare or guarded",
+    });
+  });
+
+  test("counts a first pass candidate with no verdict as kept, and a recheck with no verdict as nothing", () => {
+    const batch = { id: "verify-1", candidates: [candidate("g1-a")] };
+    expect(verifyOutcome(batch, 1, [], false)).toEqual({ count: 1, detail: "no verdict" });
+    expect(verifyOutcome(batch, 1, [], true)).toEqual({ detail: "no verdict" });
+  });
+
+  test("counts what a batch of several candidates kept", () => {
+    const batch = { id: "verify-1", candidates: [candidate("g1-a"), candidate("g2-b"), candidate("g3-c")] };
+    expect(verifyOutcome(batch, 2, [], false)).toEqual({ count: 2, detail: "2 kept · 1 dropped" });
   });
 });
