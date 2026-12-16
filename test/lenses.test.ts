@@ -6,6 +6,9 @@ import * as agent from "../src/agent.ts";
 import { MAX_INLINE_DIFF_CHARS } from "../src/pipeline/context.ts";
 import {
   ASTRA_MODEL,
+  CARBON_MODEL,
+  HYDROGEN_MODEL,
+  NEON_MODEL,
   OPUS_MODEL,
   SONNET_MODEL,
 } from "../src/models.ts";
@@ -107,6 +110,9 @@ describe("buildReviewerSpecs", () => {
       { model: OPUS_MODEL, effort: "high" },
       [
         { model: ASTRA_MODEL, effort: "medium" },
+        { model: NEON_MODEL, effort: "high" },
+        { model: CARBON_MODEL, effort: "medium" },
+        { model: HYDROGEN_MODEL, effort: "high" },
         { model: OPUS_MODEL, effort: "medium" },
         { model: SONNET_MODEL, effort: "high" },
       ],
@@ -114,6 +120,9 @@ describe("buildReviewerSpecs", () => {
     expect(specs.map((s) => ({ tag: s.tag, role: s.role, model: s.profile.model, effort: s.profile.effort }))).toEqual([
       { tag: "opus", role: "primary", model: OPUS_MODEL, effort: "high" },
       { tag: "astra", role: "secondary", model: ASTRA_MODEL, effort: "medium" },
+      { tag: "neon", role: "secondary", model: NEON_MODEL, effort: "high" },
+      { tag: "carbon", role: "secondary", model: CARBON_MODEL, effort: "medium" },
+      { tag: "hydrogen", role: "secondary", model: HYDROGEN_MODEL, effort: "high" },
       { tag: "opus-2", role: "secondary", model: OPUS_MODEL, effort: "medium" },
       { tag: "sonnet", role: "secondary", model: SONNET_MODEL, effort: "high" },
     ]);
@@ -556,12 +565,50 @@ describe("runLenses", () => {
 
     const reviewers = buildReviewerSpecs(
       { model: OPUS_MODEL, effort: "high" },
-      [{ model: ASTRA_MODEL, effort: "medium" }],
+      [
+        { model: ASTRA_MODEL, effort: "medium" },
+        { model: NEON_MODEL, effort: "high" },
+      ],
     );
     await runLenses(prepared, plan([slice("all", ["app.ts"])]), { reviewers });
 
     expect(extraToolsByTask.get("opus:correctness")).toBe(true);
     expect(extraToolsByTask.get("astra:correctness")).toBe(false);
+    expect(extraToolsByTask.get("neon:correctness")).toBe(false);
+  });
+
+  test("runs antigravity tasks at t=0 without waiting on warmup providers", async () => {
+    const reviewers = buildReviewerSpecs(
+      { model: OPUS_MODEL, effort: "high" },
+      [{ model: NEON_MODEL, effort: "high" }],
+    );
+    const events: string[] = [];
+    const opusReplyGate = Promise.withResolvers<void>();
+
+    await runLenses(prepared, plan([slice("all", ["app.ts"])]), {
+      reviewers,
+      concurrency: 2,
+      runTask: async (task, session) => {
+        events.push(`start ${task.id}`);
+        if (task.id === "opus:correctness") {
+          await opusReplyGate.promise;
+          events.push(`reply ${task.id}`);
+          session.onFirstReply?.();
+          await Bun.sleep(15);
+        } else {
+          await Bun.sleep(5);
+          session.onFirstReply?.();
+        }
+        events.push(`end ${task.id}`);
+        if (task.id === "neon:contracts") opusReplyGate.resolve();
+        return { taskId: task.id, reviewerId: task.reviewerId, status: "completed", findings: [] };
+      },
+    });
+
+    const opusReplyIndex = events.indexOf("reply opus:correctness");
+    expect(events.indexOf("start neon:correctness")).toBeLessThan(opusReplyIndex);
+    expect(events.indexOf("end neon:contracts")).toBeLessThan(opusReplyIndex);
+    expect(events.indexOf("start opus:contracts")).toBeGreaterThan(opusReplyIndex);
   });
 });
 

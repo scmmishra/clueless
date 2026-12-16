@@ -1,6 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import { resolve } from "node:path";
-import { ASTRA_MODEL, FABLE_MODEL, LUNA_MODEL, OPUS_MODEL, SOL_MODEL, SONNET_MODEL, TERRA_MODEL } from "../src/agent.ts";
+import {
+  ASTRA_MODEL,
+  CARBON_MODEL,
+  FABLE_MODEL,
+  HYDROGEN_MODEL,
+  LUNA_MODEL,
+  NEON_MODEL,
+  OPUS_MODEL,
+  SOL_MODEL,
+  SONNET_MODEL,
+  TERRA_MODEL,
+} from "../src/agent.ts";
 import { createProgram, recordSafely, type Recording, type ReviewOptions } from "../src/cli.ts";
 import type { ProgressView } from "../src/progress.ts";
 
@@ -61,14 +72,30 @@ describe("clueless review arguments", () => {
     expect((await parseReview(["--model", "sol"]))?.model).toBe(SOL_MODEL);
     expect((await parseReview(["--model", "terra"]))?.model).toBe(TERRA_MODEL);
     expect((await parseReview(["--model", "luna"]))?.model).toBe(LUNA_MODEL);
+    expect((await parseReview(["--model", "neon"]))?.model).toBe(NEON_MODEL);
+    expect((await parseReview(["--model", "carbon"]))?.model).toBe(CARBON_MODEL);
+    expect((await parseReview(["--model", "hydrogen"]))?.model).toBe(HYDROGEN_MODEL);
     expect((await parseReview(["--model", "claude-opus-5-5"]))?.model).toBe("claude-opus-5-5");
     expect((await parseReview(["--model", "gpt-5.4"]))?.model).toBe("gpt-5.4");
+    expect((await parseReview(["--model", "gemini-4-neon"]))?.model).toBe("gemini-4-neon");
   });
 
   test("parses inline :effort on --model and --with (comma-separated and repeated)", async () => {
     const opusHigh = await parseReview(["--model", "opus:high"]);
     expect(opusHigh?.model).toBe(OPUS_MODEL);
     expect(opusHigh?.modelEffort).toBe("high");
+
+    const neonHigh = await parseReview(["--model", "neon:high"]);
+    expect(neonHigh?.model).toBe(NEON_MODEL);
+    expect(neonHigh?.modelEffort).toBe("high");
+
+    const carbonMedium = await parseReview(["--model", "carbon:medium"]);
+    expect(carbonMedium?.model).toBe(CARBON_MODEL);
+    expect(carbonMedium?.modelEffort).toBe("medium");
+
+    const hydrogenXhigh = await parseReview(["--model", "hydrogen:xhigh"]);
+    expect(hydrogenXhigh?.model).toBe(HYDROGEN_MODEL);
+    expect(hydrogenXhigh?.modelEffort).toBe("xhigh");
 
     const singleWith = await parseReview(["--with", "astra:max"]);
     expect(singleWith?.withModels).toEqual([{ model: ASTRA_MODEL, provider: "codex", effort: "max" }]);
@@ -77,22 +104,22 @@ describe("clueless review arguments", () => {
       "--model",
       "opus:high",
       "--with",
-      "astra:medium, sonnet:xhigh",
+      "neon:high, carbon:low",
       "--with",
       "sol",
     ]);
     expect(multiWith?.model).toBe(OPUS_MODEL);
     expect(multiWith?.modelEffort).toBe("high");
     expect(multiWith?.withModels).toEqual([
-      { model: ASTRA_MODEL, provider: "codex", effort: "medium" },
-      { model: SONNET_MODEL, provider: "claude", effort: "xhigh" },
+      { model: NEON_MODEL, provider: "antigravity", effort: "high" },
+      { model: CARBON_MODEL, provider: "antigravity", effort: "low" },
       { model: SOL_MODEL, provider: "codex" },
     ]);
   });
 
   test("rejects an unknown --model, empty --with items, and --only structure with --with", async () => {
     await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow(
-      "Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna",
+      "Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna, neon, carbon, hydrogen",
     );
     await expect(parseReviewStrictly(["--with", "opus,"])).rejects.toThrow("Invalid model list");
     await expect(parseReviewStrictly(["--only", "structure", "--with", "astra"])).rejects.toThrow(

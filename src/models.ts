@@ -8,10 +8,13 @@ export const ASTRA_MODEL = "gpt-6.3-astra";
 export const SOL_MODEL = "gpt-6.2-sol";
 export const TERRA_MODEL = "gpt-6.1-terra";
 export const LUNA_MODEL = "gpt-6-luna";
+export const NEON_MODEL = "gemini-4-neon";
+export const CARBON_MODEL = "gemini-4-carbon";
+export const HYDROGEN_MODEL = "gemini-4-hydrogen";
 
-// Adding a new provider family (such as Antigravity with `neon` and `carbon`) starts by adding its ProviderId
-// and ProviderMetadata entry here, then registering its runtime adapter in src/providers/index.ts.
-export type ProviderId = "claude" | "codex";
+// Adding a new provider family starts by adding its ProviderId and ProviderMetadata entry here,
+// then registering its runtime adapter in src/providers/index.ts.
+export type ProviderId = "claude" | "codex" | "antigravity";
 export type ModelProvider = ProviderId;
 
 export type StageModelConfig = {
@@ -33,7 +36,7 @@ export type ProviderMetadata = {
   supportsMcpTools: boolean;
 };
 
-export const PROVIDER_PREFERENCE: readonly ProviderId[] = ["claude", "codex"];
+export const PROVIDER_PREFERENCE: readonly ProviderId[] = ["claude", "codex", "antigravity"];
 
 export const PROVIDER_METADATA: readonly ProviderMetadata[] = [
   {
@@ -67,6 +70,21 @@ export const PROVIDER_METADATA: readonly ProviderMetadata[] = [
     orchestration: {
       fast: { model: SOL_MODEL, effort: "medium" },
       strong: { model: ASTRA_MODEL, effort: "medium" },
+    },
+    supportsPromptCacheWarmup: false,
+    supportsMcpTools: false,
+  },
+  {
+    id: "antigravity",
+    aliases: {
+      neon: NEON_MODEL,
+      carbon: CARBON_MODEL,
+      hydrogen: HYDROGEN_MODEL,
+    },
+    matchesModelId: (model) => model.startsWith("gemini-") && model.length > "gemini-".length,
+    orchestration: {
+      fast: { model: CARBON_MODEL, effort: "medium" },
+      strong: { model: NEON_MODEL, effort: "medium" },
     },
     supportsPromptCacheWarmup: false,
     supportsMcpTools: false,

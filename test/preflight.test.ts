@@ -15,13 +15,21 @@ describe("prerequisitesFor", () => {
     expect(names).toEqual(["Git", "Codex CLI", "Codex login"]);
   });
 
-  test("returns Git, Claude, and Codex checks for cross-provider runs", () => {
-    const names = prerequisitesFor(new Set(["codex", "claude"])).map((p) => p.name);
+  test("returns Git and Antigravity checks for Antigravity-only runs", () => {
+    const names = prerequisitesFor(new Set(["antigravity"])).map((p) => p.name);
+    expect(names).toEqual(["Git", "Antigravity CLI", "Antigravity login"]);
+  });
+
+  test("returns Git, Claude, Codex, and Antigravity checks in preference order", () => {
+    const names = prerequisitesFor(new Set(["antigravity", "codex", "claude"])).map((p) => p.name);
     expect(names).toContain("Git");
     expect(names).toContain("Claude Code login");
     expect(names).toContain("Codex CLI");
     expect(names).toContain("Codex login");
+    expect(names).toContain("Antigravity CLI");
+    expect(names).toContain("Antigravity login");
     expect(names.indexOf("Claude Code login")).toBeLessThan(names.indexOf("Codex CLI"));
+    expect(names.indexOf("Codex login")).toBeLessThan(names.indexOf("Antigravity CLI"));
   });
 });
 
