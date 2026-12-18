@@ -329,6 +329,34 @@ describe("lensRequest", () => {
     expect(own).not.toContain(".clueless/slices");
   });
 
+  test("appends securityFocus packs only to the security lens prompt", () => {
+    const auth: Slice = {
+      ...slice("auth", ["auth.ts"]),
+      extraLenses: ["security", "concurrency"],
+      securityFocus: ["auth-session", "access-control"],
+    };
+    const tasks = buildReviewTasks(plan([auth]));
+    const securityTask = tasks.find((task) => task.lens.id === "security")!;
+    const correctnessTask = tasks.find((task) => task.lens.id === "correctness")!;
+    const concurrencyTask = tasks.find((task) => task.lens.id === "concurrency")!;
+
+    const securityPrompt = lensRequest(securityTask);
+    expect(securityPrompt.startsWith(loadReviewerPrompt("security").trimEnd())).toBe(true);
+    expect(securityPrompt).toContain("## Focus areas for this slice");
+    expect(securityPrompt).toContain("### Authentication and sessions (ASVS V2, V3)");
+    expect(securityPrompt).toContain("### Access control and tenant isolation (ASVS V4)");
+    expect(securityPrompt).not.toContain("### Files, paths, and uploads (ASVS V12)");
+
+    expect(lensRequest(correctnessTask)).not.toContain("## Focus areas for this slice");
+    expect(lensRequest(concurrencyTask)).not.toContain("## Focus areas for this slice");
+
+    // A security task with no securityFocus tagged uses only the base security prompt.
+    const plainSecurity = buildReviewTasks(plan([{ ...slice("plain", ["p.ts"]), extraLenses: ["security"] }])).find(
+      (task) => task.lens.id === "security",
+    )!;
+    expect(lensRequest(plainSecurity)).not.toContain("## Focus areas for this slice");
+  });
+
   test("a branch task reviews the whole branch", () => {
     const tasks = buildReviewTasks(plan([slice("billing", ["billing.ts"]), slice("api", ["api.ts"])]));
     const request = lensRequest(tasks.find((task) => task.id === "structure")!);

@@ -11,6 +11,7 @@ prompts/
     correctness.md     lens: bugs, edge cases, state, error paths, permissions
     contracts.md       lens: caller and API contracts, stored data, requirements, cost
     security.md        conditional lens: auth, tenant isolation, sinks, secrets, access config
+    security/*.md      additive ASVS-mapped focus packs appended when the plan tags securityFocus
     concurrency.md     conditional lens: races, locks, transactions, retries, rollout hazards
     structure.md       lens: split sources of truth, boundaries, reuse, seams between slices
   stages/
@@ -29,7 +30,7 @@ Lenses overlap on purpose. Each one is a separate chance to catch an issue, and 
 
 - `correctness` runs once for each slice. It looks for behaviour that is wrong today and failures that will reach production.
 - `contracts` runs once for each slice. It looks for broken promises to other code, unmet requirements, and work that costs too much to run.
-- `security` runs on slices whose plan activates it (or on every slice with `--only security`). It looks for auth, isolation, injection, bypass, and data-leakage paths.
+- `security` runs on slices whose plan activates it (or on every slice with `--only security`). It looks for auth, isolation, injection, bypass, and data-leakage paths, and appends any `securityFocus` packs from `reviewers/security/*.md` that the plan tagged for that slice.
 - `concurrency` runs on slices whose plan activates it (or on every slice with `--only concurrency`). It looks for races, locking and transaction bugs, retry hazards, and unsafe rollouts.
 - `structure` runs once across the whole branch. It reports structure and reuse problems only when it can cite both sides in the code.
 

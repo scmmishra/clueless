@@ -2,7 +2,14 @@ import { join } from "node:path";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { DEFAULT_PROFILE, providerForModel, runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { providerMetadata, shortModelLabel } from "../models.ts";
-import { loadBasePrompt, loadOutputContract, loadReviewerPrompt, loadWritingRules, type ReviewerLens } from "../prompts.ts";
+import {
+  loadBasePrompt,
+  loadOutputContract,
+  loadReviewerPrompt,
+  loadSecurityFocusPrompt,
+  loadWritingRules,
+  type ReviewerLens,
+} from "../prompts.ts";
 import { ReviewerOutputSchema, type ConditionalLensId, type Finding, type ReviewerFinding, type ReviewPlan, type Slice } from "../schema.ts";
 import { describeChange, describePlan, MAX_INLINE_DIFF_CHARS } from "./context.ts";
 import { checkLocation } from "./locations.ts";
@@ -181,6 +188,16 @@ export function sharedV2ReviewPrompt(prepared: PreparedReview, plan: ReviewPlan 
 
 export function lensRequest(task: ReviewTask): string {
   const { slice } = task;
+  const focus =
+    task.lens.id === "security" && slice?.securityFocus && slice.securityFocus.length > 0
+      ? [
+          "",
+          "## Focus areas for this slice",
+          "",
+          "The review plan flagged these security surfaces for this slice. Check them in depth alongside the general security checks above.",
+          ...slice.securityFocus.flatMap((area) => ["", loadSecurityFocusPrompt(area).trimEnd()]),
+        ]
+      : [];
   const scope = slice
     ? [
         `Review the slice "${slice.name}". ${slice.summary}`,
@@ -200,6 +217,7 @@ export function lensRequest(task: ReviewTask): string {
     : ["Review the whole branch, across every slice. Use the change map and the diff in the system prompt."];
   return [
     loadReviewerPrompt(task.lens.id).trimEnd(),
+    ...focus,
     "",
     ...scope,
     "",

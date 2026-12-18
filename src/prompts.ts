@@ -1,4 +1,5 @@
 import { readPromptFiles } from "./prompt-files.ts" with { type: "macro" };
+import type { SecurityFocusId } from "./schema.ts";
 
 // Inlined at build time. See src/prompt-files.ts.
 const PROMPT_FILES: Readonly<Record<string, string>> = readPromptFiles();
@@ -39,6 +40,10 @@ export function loadBasePrompt(): string {
 
 export function loadReviewerPrompt(lens: ReviewerLens): string {
   return promptFile(`reviewers/${lens}.md`);
+}
+
+export function loadSecurityFocusPrompt(area: SecurityFocusId): string {
+  return promptFile(`reviewers/security/${area}.md`);
 }
 
 export function loadPlanPrompt(): string {

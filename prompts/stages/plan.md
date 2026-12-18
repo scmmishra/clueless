@@ -39,13 +39,24 @@ Configuration counts as production. Build, deploy, CI, package, and runtime conf
 - Put a slice's production files in `files`.
 - Put the tests, fixtures, and docs that help read the slice in `contextFiles`.
 - Put any triggered specialist lenses in `extraLenses`.
+- When `security` is in `extraLenses`, put 1 to 3 matching focus areas in `securityFocus`.
 
 ## Specialist lenses
 
 Every slice runs `correctness` and `contracts`. Add a specialist lens to a slice's `extraLenses` only when its changed files clearly touch that lens's risk surface. Omit `extraLenses` (or leave it empty) on routine slices.
 
-- `security`: add when the slice touches authentication, sessions, tokens, permissions, tenant or record scoping, external or public endpoints, webhooks, untrusted inputs reaching queries/templates/commands/paths/URLs, serialization of sensitive fields, secrets or crypto, or security and access config.
+- `security`: add when the slice touches authentication, sessions, tokens, permissions, tenant or record scoping, external or public endpoints, webhooks, untrusted inputs reaching queries/templates/commands/paths/URLs, file uploads or path handling, serialization of sensitive fields, secrets or crypto, or security and access config.
 - `concurrency`: add when the slice touches transactions, locks, shared mutable state, caches, background jobs, queues, retries, webhook delivery, async or event ordering, database migrations, or backward-compatible schema, wire-format, or feature-flag rollouts.
+
+When `security` is added to a slice, pick the 1 to 3 matching `securityFocus` areas for that slice (omit `securityFocus` when `security` is not triggered):
+
+- `auth-session`: login, OAuth/OIDC, JWT or token checks, sessions, password resets, invites, or MFA.
+- `access-control`: roles, permissions, tenant or account scoping, direct or bulk object IDs, or internal/background authorization.
+- `input-sinks`: untrusted input reaching queries, HTML/templates, shell commands, URLs/redirects/SSRF, regexes, or deserialisers.
+- `crypto-webhooks`: webhook signatures, HMACs, constant-time checks, replay protection, encryption, or key and randomness handling.
+- `files-paths`: file uploads, path joins, symlinks, archive extraction, bucket keys, or signed file URLs.
+- `data-leakage`: mass assignment, API or SSR serialization of sensitive fields, secret or PII logging, or shared caches.
+- `config-boundaries`: CORS, CSP, CSRF, cookies, forwarded proxy headers, route/middleware exposure, or public debug endpoints.
 
 ## Other files
 

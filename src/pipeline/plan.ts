@@ -6,10 +6,12 @@ import { loadPlanPrompt } from "../prompts.ts";
 import {
   ConditionalLensSchema,
   ReviewPlanModelSchema,
+  SecurityFocusSchema,
   type ConditionalLensId,
   type PullRequestRef,
   type ReviewPlan,
   type ReviewPlanModel,
+  type SecurityFocusId,
   type Slice,
 } from "../schema.ts";
 import { describeChange } from "./context.ts";
@@ -88,11 +90,12 @@ export function slugifySliceId(raw: string, used: Set<string>): string {
 }
 
 const CONDITIONAL_LENS_ORDER: readonly ConditionalLensId[] = ConditionalLensSchema.options;
+const SECURITY_FOCUS_ORDER: readonly SecurityFocusId[] = SecurityFocusSchema.options;
 
-function normalizeExtraLenses(raw: readonly string[] | undefined): ConditionalLensId[] | undefined {
+function normalizeList<T extends string>(raw: readonly string[] | undefined, order: readonly T[]): T[] | undefined {
   if (!raw || raw.length === 0) return undefined;
   const picked = new Set(raw);
-  const valid = CONDITIONAL_LENS_ORDER.filter((id) => picked.has(id));
+  const valid = order.filter((id) => picked.has(id));
   return valid.length > 0 ? valid : undefined;
 }
 
@@ -117,14 +120,18 @@ export function reconcilePlan(raw: ReviewPlanModel, changedFiles: ChangedFile[])
     if (files.length === 0) continue;
     for (const path of files) owned.add(path);
     const contextFiles = keep([...slice.files, ...slice.contextFiles], new Set(files));
-    const extraLenses = normalizeExtraLenses(slice.extraLenses);
-    const { extraLenses: _ignored, ...rest } = slice;
+    const securityFocus = normalizeList(slice.securityFocus, SECURITY_FOCUS_ORDER);
+    // Any slice tagged with securityFocus also activates the security lens.
+    const rawExtraLenses = securityFocus ? [...(slice.extraLenses ?? []), "security"] : slice.extraLenses;
+    const extraLenses = normalizeList(rawExtraLenses, CONDITIONAL_LENS_ORDER);
+    const { extraLenses: _ignoredLenses, securityFocus: _ignoredFocus, ...rest } = slice;
     slices.push({
       ...rest,
       id: slugifySliceId(slice.id, used),
       files,
       contextFiles,
       ...(extraLenses ? { extraLenses } : {}),
+      ...(securityFocus ? { securityFocus } : {}),
     });
   }
   const nonProductionFiles = keep(raw.nonProductionFiles);

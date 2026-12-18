@@ -77,6 +77,17 @@ export const SynthesisOutputSchema = z.object({
 export const ConditionalLensSchema = z.enum(["security", "concurrency"]);
 export type ConditionalLensId = z.infer<typeof ConditionalLensSchema>;
 
+export const SecurityFocusSchema = z.enum([
+  "auth-session",
+  "access-control",
+  "input-sinks",
+  "crypto-webhooks",
+  "files-paths",
+  "data-leakage",
+  "config-boundaries",
+]);
+export type SecurityFocusId = z.infer<typeof SecurityFocusSchema>;
+
 // v2: one cohesive group of changed production files that the per-slice reviewers read together.
 export const SliceSchema = z.object({
   // A slug. Clueless sanitizes it again, because it becomes a file name.
@@ -88,6 +99,8 @@ export const SliceSchema = z.object({
   contextFiles: z.array(z.string().min(1)),
   // Specialist lenses the plan stage activates for this slice.
   extraLenses: z.array(ConditionalLensSchema).optional(),
+  // Additive ASVS-mapped focus packs appended to the security lens for this slice.
+  securityFocus: z.array(SecurityFocusSchema).optional(),
 });
 
 // What the plan session returns. reconcilePlan makes sure every changed file is covered.
