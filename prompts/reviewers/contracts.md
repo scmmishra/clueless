@@ -26,4 +26,4 @@ Name the contract or requirement, cite where it is defined, and cite the code th
 
 ## Other lenses
 
-Other reviewers go deeper on correctness and failure in each slice, and on structure and reuse across the whole branch.
+Other reviewers go deeper on correctness and failure in each slice, on security and concurrency when triggered for a slice, and on structure and reuse across the whole branch.

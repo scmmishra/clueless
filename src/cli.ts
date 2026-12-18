@@ -13,7 +13,6 @@ import {
 import {
   EFFORT_LEVELS,
   MODEL_NAMES,
-  parseModelSpec,
   parseModelSpecList,
   providerForModel,
   providerMetadata,
@@ -98,11 +97,9 @@ export type ReviewOptions = {
   freshIntent?: boolean;
   // Writes the report to this file instead of stdout.
   output?: string;
-  // The model and effort for the primary reviewer, plus optional parallel secondary reviewers.
+  // Reviewer model(s) that run the full lens panel. Defaults to opus.
   // Plan, dedupe, verify, and synthesis use fixed per-family orchestration models.
-  model?: string;
-  modelEffort?: EffortLevel;
-  withModels?: ModelSpec[];
+  models?: ModelSpec[];
   reasoning?: EffortLevel;
   // Reviews this pull request instead of the branch arguments. Its head and base are fetched from origin.
   pullRequest?: number;
@@ -137,15 +134,7 @@ function parseOutputPath(value: string): string {
   return path;
 }
 
-function parseModelOption(value: string): ModelSpec {
-  try {
-    return parseModelSpec(value);
-  } catch (error) {
-    throw new InvalidArgumentError(error instanceof Error ? error.message : String(error));
-  }
-}
-
-function collectWithModels(value: string, previous?: ModelSpec[]): ModelSpec[] {
+function collectModels(value: string, previous?: ModelSpec[]): ModelSpec[] {
   try {
     return [...(previous ?? []), ...parseModelSpecList(value)];
   } catch (error) {
@@ -179,7 +168,7 @@ export function createProgram(
     .addOption(
       new Option("--debug", "run every session on Haiku at the lowest effort, to test the pipeline cheaply")
         // Debug fixes the model and effort for every session.
-        .conflicts(["model", "with", "reasoning"]),
+        .conflicts(["model", "reasoning"]),
     )
     .option(
       "--only <lenses>",
@@ -199,18 +188,13 @@ export function createProgram(
     .option("--plain", "print each step once, with no animation or colour, for agents and logs")
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option(
-      "--model <model>",
-      `primary reviewer model: ${Object.keys(MODEL_NAMES).join(", ")} or a full model ID, with optional :effort (default: opus)`,
-      parseModelOption,
-    )
-    .option(
-      "--with <models>",
-      "run parallel secondary reviewer(s) on slice lenses alongside --model: <model>[:<effort>][,...]",
-      collectWithModels,
+      "--model <models>",
+      `reviewer model(s), comma-separated or repeated: ${Object.keys(MODEL_NAMES).join(", ")} or full model IDs, with optional :effort (default: opus)`,
+      collectModels,
     )
     .option(
       "--reasoning <level>",
-      `reviewer effort for --model and --with when :effort is omitted: ${EFFORT_LEVELS.join(", ")} (default: ${LENS_EFFORT})`,
+      `reviewer effort for --model when :effort is omitted: ${EFFORT_LEVELS.join(", ")} (default: ${LENS_EFFORT})`,
       parseEffort,
     )
     .action(
@@ -224,8 +208,7 @@ export function createProgram(
           includeLow?: boolean;
           freshIntent?: boolean;
           output?: string;
-          model?: ModelSpec;
-          with?: ModelSpec[];
+          model?: ModelSpec[];
           reasoning?: EffortLevel;
           pr?: number;
           concurrency?: number;
@@ -237,9 +220,6 @@ export function createProgram(
         if (flags.pr !== undefined && (currentBranch !== DEFAULT_CURRENT_BRANCH || baseBranch !== undefined)) {
           throw new Error("Pass either --pr or branches, not both.");
         }
-        if (flags.with && flags.with.length > 0 && flags.only && flags.only.every((lens) => lens.scope !== "slice")) {
-          throw new Error("--with requires at least one slice lens (correctness or contracts).");
-        }
         await onReview({
           currentBranch,
           baseBranch,
@@ -249,9 +229,7 @@ export function createProgram(
           includeLow: flags.includeLow,
           freshIntent: flags.freshIntent,
           output: flags.output,
-          model: flags.model?.model,
-          ...(flags.model?.effort ? { modelEffort: flags.model.effort } : {}),
-          ...(flags.with && flags.with.length > 0 ? { withModels: flags.with } : {}),
+          ...(flags.model && flags.model.length > 0 ? { models: flags.model } : {}),
           reasoning: flags.reasoning,
           pullRequest: flags.pr,
           concurrency: flags.concurrency,
@@ -336,7 +314,7 @@ const HELP_INTRO = `Clueless reviews the committed changes on a branch for bugs,
 
 How a review works:
   1. Plan: reads the intent from --intent or the pull request, and groups the changed files into slices.
-  2. Review: runs the correctness and contracts lenses on each slice, and structure across the branch.
+  2. Review: runs correctness and contracts on each slice (plus security and concurrency when triggered), and structure across the branch.
   3. Verify: merges duplicate findings, then checks each one against the code and drops what does not hold.
   4. Report: writes Markdown, or YAML when the -o file ends in .yaml or .yml.
 
@@ -347,10 +325,10 @@ Before you run:
   - Each run gets a name, such as brave-otter-k7m. label and feedback take that name.
 
 Examples:
-  clueless review <branch> -o review.md                     review a branch against the default branch
-  clueless review --pr 123 -o review.md                     review a pull request
-  clueless review --pr 123 --with astra:medium -o review.md add a reviewer from another model family
-  clueless label <run>                                      record your verdict on each finding
+  clueless review <branch> -o review.md                                review a branch against the default branch
+  clueless review --pr 123 -o review.md                                review a pull request
+  clueless review --pr 123 --model opus:high,astra:high -o review.md   review with multiple model families
+  clueless label <run>                                                 record your verdict on each finding
 `;
 
 // For a coding agent that reads this before it has the skill.
@@ -541,7 +519,7 @@ type RunProfiles = {
 
 async function buildRunProfiles(
   options: ReviewOptions,
-  primaryModel: string,
+  requestedModels: readonly ModelSpec[],
   neededProviders: ReadonlySet<ProviderId>,
   view: ProgressView,
   onSessionEnd: (stats: SessionStats) => void,
@@ -553,18 +531,12 @@ async function buildRunProfiles(
     view.note(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}. Not a real review.`);
     const debugProfile: SessionProfile = { model: HAIKU_MODEL, effort, keepSessions, onSessionEnd };
     return {
-      reviewers: buildReviewerSpecs(debugProfile),
+      reviewers: buildReviewerSpecs([debugProfile]),
       fast: debugProfile,
       strong: debugProfile,
     };
   }
-  const primaryProfile: SessionProfile = {
-    model: primaryModel,
-    effort: options.modelEffort ?? options.reasoning ?? LENS_EFFORT,
-    keepSessions,
-    onSessionEnd,
-  };
-  const secondaryProfiles: SessionProfile[] = (options.withModels ?? []).map((spec) => ({
+  const reviewerProfiles: SessionProfile[] = requestedModels.map((spec) => ({
     model: spec.model,
     effort: spec.effort ?? options.reasoning ?? LENS_EFFORT,
     keepSessions,
@@ -573,7 +545,7 @@ async function buildRunProfiles(
   const orchestrationProvider = selectOrchestrationProvider(neededProviders);
   const { fast, strong } = providerMetadata(orchestrationProvider).orchestration;
   return {
-    reviewers: buildReviewerSpecs(primaryProfile, secondaryProfiles),
+    reviewers: buildReviewerSpecs(reviewerProfiles),
     fast: { model: fast.model, effort: fast.effort, keepSessions, onSessionEnd },
     strong: { model: strong.model, effort: strong.effort, keepSessions, onSessionEnd },
   };
@@ -614,14 +586,16 @@ async function reviewWithBoard(
   reviewers: readonly ReviewerSpec[],
   view: ProgressView,
   concurrency: number | undefined,
-  options: { label?: string; idPrefix?: string; skipWarmup?: boolean } = {},
+  options: { label?: string; idPrefix?: string; skipWarmup?: boolean; forceConditional?: boolean } = {},
 ): Promise<{ results: LensResult[]; sharedPrompt: string }> {
-  const { label = "Review", idPrefix, skipWarmup } = options;
-  // The board is a table with one row per reviewer and one column per lens.
+  const { label = "Review", idPrefix, skipWarmup, forceConditional } = options;
+  // The board is a table with one row per reviewer and one column per active lens.
   const rowByTag = new Map(reviewers.map((reviewer) => [reviewer.tag, formatModelSpec(reviewer.tag, reviewer.profile.effort)]));
+  const tasks = buildReviewTasks(plan, { lenses, forceConditional, sliceDiffs, idPrefix, reviewers });
+  const activeColumns = lenses.map((lens) => lens.id).filter((id) => tasks.some((task) => task.lens.id === id));
   view.beginBoard(
     label,
-    buildReviewTasks(plan, { lenses, sliceDiffs, idPrefix, reviewers }).map((task) => ({
+    tasks.map((task) => ({
       key: task.id,
       label: task.label,
       group: task.group,
@@ -629,10 +603,11 @@ async function reviewWithBoard(
       column: task.lens.id,
     })),
     (count) => nounFor(count, "finding"),
-    { columns: lenses.map((lens) => lens.id) },
+    { columns: activeColumns },
   );
   const review = await runLenses(prepared, plan, {
     lenses,
+    forceConditional,
     sliceDiffs,
     idPrefix,
     skipWarmup,
@@ -842,13 +817,15 @@ export async function runReview(options: ReviewOptions): Promise<void> {
 
 async function reviewWithProgress(options: ReviewOptions, view: ProgressView, recording: Recording): Promise<void> {
   view.title("clueless review");
-  const primaryModel = options.debug ? HAIKU_MODEL : (options.model ?? OPUS_MODEL);
-  const neededProviders = options.debug
-    ? new Set<ProviderId>(["claude"])
-    : new Set<ProviderId>([providerForModel(primaryModel), ...(options.withModels ?? []).map((spec) => spec.provider)]);
+  const requestedModels: ModelSpec[] = options.debug
+    ? [{ model: HAIKU_MODEL, provider: "claude" }]
+    : options.models && options.models.length > 0
+      ? options.models
+      : [{ model: OPUS_MODEL, provider: providerForModel(OPUS_MODEL) }];
+  const neededProviders = new Set<ProviderId>(requestedModels.map((spec) => spec.provider));
   await view.task("prerequisites", "Prerequisites", () => checkPrerequisites(prerequisitesFor(neededProviders)));
   recording.history = openHistory(view);
-  const profiles = await buildRunProfiles(options, primaryModel, neededProviders, view, (stats) => {
+  const profiles = await buildRunProfiles(options, requestedModels, neededProviders, view, (stats) => {
     view.recordSession(stats);
     recordSafely(recording, view, () => recording.run?.recordSession(stats));
   });
@@ -931,6 +908,7 @@ async function reviewAndReport(
     const sliceDiffs = await writeSliceDiffs(prepared, plan.slices);
 
     const activeLenses = options.only ?? LENSES;
+    const forceConditional = Boolean(options.only);
     const firstPass = await reviewWithBoard(
       prepared,
       plan,
@@ -939,6 +917,7 @@ async function reviewAndReport(
       profiles.reviewers,
       view,
       options.concurrency,
+      { forceConditional },
     );
     let lensResults = firstPass.results;
     const { sharedPrompt } = firstPass;
@@ -955,6 +934,7 @@ async function reviewAndReport(
           label: "Review (retry)",
           idPrefix: RETRY_TASK_PREFIX,
           skipWarmup: true,
+          forceConditional,
         },
       );
       lensResults = [...lensResults, ...retryPass.results];

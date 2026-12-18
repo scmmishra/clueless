@@ -38,6 +38,14 @@ Configuration counts as production. Build, deploy, CI, package, and runtime conf
 - Give each slice a short lowercase id, a name, and a one-sentence summary.
 - Put a slice's production files in `files`.
 - Put the tests, fixtures, and docs that help read the slice in `contextFiles`.
+- Put any triggered specialist lenses in `extraLenses`.
+
+## Specialist lenses
+
+Every slice runs `correctness` and `contracts`. Add a specialist lens to a slice's `extraLenses` only when its changed files clearly touch that lens's risk surface. Omit `extraLenses` (or leave it empty) on routine slices.
+
+- `security`: add when the slice touches authentication, sessions, tokens, permissions, tenant or record scoping, external or public endpoints, webhooks, untrusted inputs reaching queries/templates/commands/paths/URLs, serialization of sensitive fields, secrets or crypto, or security and access config.
+- `concurrency`: add when the slice touches transactions, locks, shared mutable state, caches, background jobs, queues, retries, webhook delivery, async or event ordering, database migrations, or backward-compatible schema, wire-format, or feature-flag rollouts.
 
 ## Other files
 

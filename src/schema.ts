@@ -74,6 +74,9 @@ export const SynthesisOutputSchema = z.object({
   items: z.array(SynthesisItemSchema),
 });
 
+export const ConditionalLensSchema = z.enum(["security", "concurrency"]);
+export type ConditionalLensId = z.infer<typeof ConditionalLensSchema>;
+
 // v2: one cohesive group of changed production files that the per-slice reviewers read together.
 export const SliceSchema = z.object({
   // A slug. Clueless sanitizes it again, because it becomes a file name.
@@ -83,6 +86,8 @@ export const SliceSchema = z.object({
   files: z.array(z.string().min(1)).min(1),
   // Tests, docs and other files that help reviewers read this slice.
   contextFiles: z.array(z.string().min(1)),
+  // Specialist lenses the plan stage activates for this slice.
+  extraLenses: z.array(ConditionalLensSchema).optional(),
 });
 
 // What the plan session returns. reconcilePlan makes sure every changed file is covered.

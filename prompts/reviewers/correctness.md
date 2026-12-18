@@ -30,4 +30,4 @@ One bug is a finding on its own. Do not hold back a bug you can construct becaus
 
 ## Other lenses
 
-Other reviewers go deeper on contracts, intent, and efficiency in each slice, and on structure and reuse across the whole branch.
+Other reviewers go deeper on contracts, intent, and efficiency in each slice, on security and concurrency when triggered for a slice, and on structure and reuse across the whole branch.

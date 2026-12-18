@@ -11,7 +11,7 @@ export const PLAN_PROMPT_FILE = "stages/plan.md";
 export const DEDUPE_PROMPT_FILE = "stages/dedupe.md";
 export const VERIFY_PROMPT_FILE = "stages/verify.md";
 
-export type ReviewerLens = "correctness" | "contracts" | "structure";
+export type ReviewerLens = "correctness" | "contracts" | "security" | "concurrency" | "structure";
 
 function promptFile(path: string): string {
   const content = PROMPT_FILES[path];

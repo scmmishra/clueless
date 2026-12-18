@@ -23,4 +23,4 @@ Every finding cites both sides. Name the duplicated logic, the existing helper, 
 
 ## Other lenses
 
-Other reviewers go deeper on correctness and failure, and on contracts, intent, and efficiency, in each slice.
+Other reviewers go deeper on correctness and failure, on contracts, intent, and efficiency, and on security and concurrency when triggered, in each slice.

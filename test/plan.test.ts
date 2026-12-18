@@ -119,6 +119,20 @@ describe("reconcilePlan", () => {
     expect(plan.slices.map((s) => s.id)).toEqual(["a"]);
   });
 
+  test("normalizes, deduplicates, and strips unknown extraLenses on slices", () => {
+    const plan = reconcilePlan(
+      modelPlan({
+        slices: [
+          { ...slice("auth", ["a.ts"]), extraLenses: ["concurrency", "security", "concurrency", "unknown" as never] },
+          { ...slice("ui", ["b.ts"]), extraLenses: [] },
+        ],
+      }),
+      changed("a.ts", "b.ts"),
+    );
+    expect(plan.slices[0]?.extraLenses).toEqual(["security", "concurrency"]);
+    expect(plan.slices[1]?.extraLenses).toBeUndefined();
+  });
+
   test("puts omitted files in an all slice when the model gave none", () => {
     const plan = reconcilePlan(modelPlan(), changed("a.ts", "b.ts"));
     expect(plan.slices).toEqual([

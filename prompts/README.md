@@ -1,6 +1,6 @@
 # Prompts
 
-Clueless runs three review lenses. Stage prompts plan the review before the lenses run, and merge and verify their findings after.
+Clueless runs three always-on review lenses and two conditional specialist lenses. Stage prompts plan the review before the lenses run, and merge and verify their findings after.
 
 ## Layout
 
@@ -10,9 +10,11 @@ prompts/
     base.md            the base prompt every lens and verifier shares
     correctness.md     lens: bugs, edge cases, state, error paths, permissions
     contracts.md       lens: caller and API contracts, stored data, requirements, cost
+    security.md        conditional lens: auth, tenant isolation, sinks, secrets, access config
+    concurrency.md     conditional lens: races, locks, transactions, retries, rollout hazards
     structure.md       lens: split sources of truth, boundaries, reuse, seams between slices
   stages/
-    plan.md            infers the intent and constraints, and groups changed files into slices
+    plan.md            infers the intent and constraints, groups changed files into slices, and activates conditional lenses
     dedupe.md          merges findings that describe the same problem into candidates
     verify.md          keeps, narrows, or drops each candidate, and sets its priority
   shared/
@@ -27,6 +29,8 @@ Lenses overlap on purpose. Each one is a separate chance to catch an issue, and 
 
 - `correctness` runs once for each slice. It looks for behaviour that is wrong today and failures that will reach production.
 - `contracts` runs once for each slice. It looks for broken promises to other code, unmet requirements, and work that costs too much to run.
+- `security` runs on slices whose plan activates it (or on every slice with `--only security`). It looks for auth, isolation, injection, bypass, and data-leakage paths.
+- `concurrency` runs on slices whose plan activates it (or on every slice with `--only concurrency`). It looks for races, locking and transaction bugs, retry hazards, and unsafe rollouts.
 - `structure` runs once across the whole branch. It reports structure and reuse problems only when it can cite both sides in the code.
 
 Each lens prompt ends with an "Other lenses" section that names what the other lenses cover.

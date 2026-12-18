@@ -3,7 +3,15 @@ import { dirname, join } from "node:path";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { git } from "../git.ts";
 import { loadPlanPrompt } from "../prompts.ts";
-import { ReviewPlanModelSchema, type PullRequestRef, type ReviewPlan, type ReviewPlanModel, type Slice } from "../schema.ts";
+import {
+  ConditionalLensSchema,
+  ReviewPlanModelSchema,
+  type ConditionalLensId,
+  type PullRequestRef,
+  type ReviewPlan,
+  type ReviewPlanModel,
+  type Slice,
+} from "../schema.ts";
 import { describeChange } from "./context.ts";
 import type { ChangedFile, PreparedReview } from "./prepare.ts";
 import type { PullRequest } from "./pull-request.ts";
@@ -79,6 +87,15 @@ export function slugifySliceId(raw: string, used: Set<string>): string {
   return id;
 }
 
+const CONDITIONAL_LENS_ORDER: readonly ConditionalLensId[] = ConditionalLensSchema.options;
+
+function normalizeExtraLenses(raw: readonly string[] | undefined): ConditionalLensId[] | undefined {
+  if (!raw || raw.length === 0) return undefined;
+  const picked = new Set(raw);
+  const valid = CONDITIONAL_LENS_ORDER.filter((id) => picked.has(id));
+  return valid.length > 0 ? valid : undefined;
+}
+
 function wholeBranchSlice(paths: string[]): Slice {
   return { ...ALL_SLICE, files: paths, contextFiles: [] };
 }
@@ -100,7 +117,15 @@ export function reconcilePlan(raw: ReviewPlanModel, changedFiles: ChangedFile[])
     if (files.length === 0) continue;
     for (const path of files) owned.add(path);
     const contextFiles = keep([...slice.files, ...slice.contextFiles], new Set(files));
-    slices.push({ ...slice, id: slugifySliceId(slice.id, used), files, contextFiles });
+    const extraLenses = normalizeExtraLenses(slice.extraLenses);
+    const { extraLenses: _ignored, ...rest } = slice;
+    slices.push({
+      ...rest,
+      id: slugifySliceId(slice.id, used),
+      files,
+      contextFiles,
+      ...(extraLenses ? { extraLenses } : {}),
+    });
   }
   const nonProductionFiles = keep(raw.nonProductionFiles);
 

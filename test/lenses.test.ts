@@ -93,11 +93,13 @@ beforeAll(async () => {
 afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
 describe("LENSES", () => {
-  test("has two slice lenses and one branch lens, at medium effort", () => {
-    expect(LENSES.map((lens) => [lens.id, lens.scope])).toEqual([
-      ["correctness", "slice"],
-      ["contracts", "slice"],
-      ["structure", "branch"],
+  test("has always-on and conditional slice lenses plus one branch lens, at medium effort", () => {
+    expect(LENSES.map((lens) => [lens.id, lens.scope, lens.activation])).toEqual([
+      ["correctness", "slice", "always"],
+      ["contracts", "slice", "always"],
+      ["security", "slice", "conditional"],
+      ["concurrency", "slice", "conditional"],
+      ["structure", "branch", "always"],
     ]);
     expect(LENS_EFFORT).toBe("medium");
     expect(DEFAULT_LENS_CONCURRENCY).toBe(10);
@@ -105,38 +107,40 @@ describe("LENSES", () => {
 });
 
 describe("buildReviewerSpecs", () => {
-  test("assigns primary/secondary roles and unique short tags", () => {
-    const specs = buildReviewerSpecs(
+  test("assigns unique short tags across all models", () => {
+    const specs = buildReviewerSpecs([
       { model: OPUS_MODEL, effort: "high" },
-      [
-        { model: ASTRA_MODEL, effort: "medium" },
-        { model: NEON_MODEL, effort: "high" },
-        { model: CARBON_MODEL, effort: "medium" },
-        { model: HYDROGEN_MODEL, effort: "high" },
-        { model: OPUS_MODEL, effort: "medium" },
-        { model: SONNET_MODEL, effort: "high" },
-      ],
-    );
-    expect(specs.map((s) => ({ tag: s.tag, role: s.role, model: s.profile.model, effort: s.profile.effort }))).toEqual([
-      { tag: "opus", role: "primary", model: OPUS_MODEL, effort: "high" },
-      { tag: "astra", role: "secondary", model: ASTRA_MODEL, effort: "medium" },
-      { tag: "neon", role: "secondary", model: NEON_MODEL, effort: "high" },
-      { tag: "carbon", role: "secondary", model: CARBON_MODEL, effort: "medium" },
-      { tag: "hydrogen", role: "secondary", model: HYDROGEN_MODEL, effort: "high" },
-      { tag: "opus-2", role: "secondary", model: OPUS_MODEL, effort: "medium" },
-      { tag: "sonnet", role: "secondary", model: SONNET_MODEL, effort: "high" },
+      { model: ASTRA_MODEL, effort: "medium" },
+      { model: NEON_MODEL, effort: "high" },
+      { model: CARBON_MODEL, effort: "medium" },
+      { model: HYDROGEN_MODEL, effort: "high" },
+      { model: OPUS_MODEL, effort: "medium" },
+      { model: SONNET_MODEL, effort: "high" },
+    ]);
+    expect(specs.map((s) => ({ tag: s.tag, model: s.profile.model, effort: s.profile.effort }))).toEqual([
+      { tag: "opus", model: OPUS_MODEL, effort: "high" },
+      { tag: "astra", model: ASTRA_MODEL, effort: "medium" },
+      { tag: "neon", model: NEON_MODEL, effort: "high" },
+      { tag: "carbon", model: CARBON_MODEL, effort: "medium" },
+      { tag: "hydrogen", model: HYDROGEN_MODEL, effort: "high" },
+      { tag: "opus-2", model: OPUS_MODEL, effort: "medium" },
+      { tag: "sonnet", model: SONNET_MODEL, effort: "high" },
     ]);
   });
 });
 
 describe("selectLenses", () => {
   test("returns lenses in canonical order without duplicates", () => {
-    expect(selectLenses(["structure", "correctness", "structure"]).map((lens) => lens.id)).toEqual(["correctness", "structure"]);
+    expect(selectLenses(["structure", "concurrency", "correctness", "structure"]).map((lens) => lens.id)).toEqual([
+      "correctness",
+      "concurrency",
+      "structure",
+    ]);
   });
 
   test("throws on unknown names and lists the valid choices", () => {
     expect(() => selectLenses(["correctness", "defects", "slop"])).toThrow(
-      "Unknown lens defects, slop. Choose from correctness, contracts, structure.",
+      "Unknown lens defects, slop. Choose from correctness, contracts, security, concurrency, structure.",
     );
   });
 });
@@ -196,17 +200,41 @@ describe("buildReviewTasks", () => {
   });
 
   test("tags every task with a single reviewer's tag", () => {
-    const reviewers = buildReviewerSpecs({ model: OPUS_MODEL, effort: "high" });
+    const reviewers = buildReviewerSpecs([{ model: OPUS_MODEL, effort: "high" }]);
     const tasks = buildReviewTasks(plan([slice("all", ["app.ts"])]), { reviewers });
     expect(tasks.map((task) => task.reviewerTag)).toEqual(["opus", "opus", "opus"]);
   });
 
-  test("fans out slice lenses across multiple reviewers while keeping structure on primary only", () => {
-    const reviewers = buildReviewerSpecs(
+  test("runs conditional lenses only on slices that activate them, unless forced", () => {
+    const auth: Slice = { ...slice("auth", ["auth.ts"]), extraLenses: ["security", "concurrency"] };
+    const ui = slice("ui", ["ui.ts"]);
+    const tasks = buildReviewTasks(plan([auth, ui]));
+    expect(tasks.map((task) => task.id)).toEqual([
+      "slice:auth:correctness",
+      "slice:auth:contracts",
+      "slice:auth:security",
+      "slice:auth:concurrency",
+      "slice:ui:correctness",
+      "slice:ui:contracts",
+      "structure",
+    ]);
+
+    const forced = buildReviewTasks(plan([auth, ui]), {
+      lenses: selectLenses(["security"]),
+      forceConditional: true,
+    });
+    expect(forced.map((task) => task.id)).toEqual(["slice:auth:security", "slice:ui:security"]);
+  });
+
+  test("runs the full panel across every reviewer, including conditional lenses and structure", () => {
+    const reviewers = buildReviewerSpecs([
       { model: OPUS_MODEL, effort: "high" },
-      [{ model: ASTRA_MODEL, effort: "medium" }],
+      { model: ASTRA_MODEL, effort: "medium" },
+    ]);
+    const singleSliceTasks = buildReviewTasks(
+      plan([{ ...slice("all", ["app.ts"]), extraLenses: ["security"] }]),
+      { reviewers },
     );
-    const singleSliceTasks = buildReviewTasks(plan([slice("all", ["app.ts"])]), { reviewers });
     expect(singleSliceTasks.map(({ id, label, group, reviewerId, reviewerTag, profile }) => ({
       id,
       label,
@@ -217,22 +245,31 @@ describe("buildReviewTasks", () => {
     }))).toEqual([
       { id: "opus:correctness", label: "correctness", group: "Slice", reviewerId: "opus/correctness", reviewerTag: "opus", model: OPUS_MODEL },
       { id: "opus:contracts", label: "contracts", group: "Slice", reviewerId: "opus/contracts", reviewerTag: "opus", model: OPUS_MODEL },
+      { id: "opus:security", label: "security", group: "Slice", reviewerId: "opus/security", reviewerTag: "opus", model: OPUS_MODEL },
       { id: "astra:correctness", label: "correctness", group: "Slice", reviewerId: "astra/correctness", reviewerTag: "astra", model: ASTRA_MODEL },
       { id: "astra:contracts", label: "contracts", group: "Slice", reviewerId: "astra/contracts", reviewerTag: "astra", model: ASTRA_MODEL },
+      { id: "astra:security", label: "security", group: "Slice", reviewerId: "astra/security", reviewerTag: "astra", model: ASTRA_MODEL },
       { id: "opus:structure", label: "structure", group: "Whole branch", reviewerId: "opus/structure", reviewerTag: "opus", model: OPUS_MODEL },
+      { id: "astra:structure", label: "structure", group: "Whole branch", reviewerId: "astra/structure", reviewerTag: "astra", model: ASTRA_MODEL },
     ]);
 
-    const twoSlicesTasks = buildReviewTasks(plan([slice("billing", ["b.ts"]), slice("api", ["a.ts"])]), { reviewers });
+    const twoSlicesTasks = buildReviewTasks(
+      plan([{ ...slice("billing", ["b.ts"]), extraLenses: ["concurrency"] }, slice("api", ["a.ts"])]),
+      { reviewers },
+    );
     expect(twoSlicesTasks.map((t) => t.id)).toEqual([
       "slice:billing:opus:correctness",
       "slice:billing:opus:contracts",
+      "slice:billing:opus:concurrency",
       "slice:billing:astra:correctness",
       "slice:billing:astra:contracts",
+      "slice:billing:astra:concurrency",
       "slice:api:opus:correctness",
       "slice:api:opus:contracts",
       "slice:api:astra:correctness",
       "slice:api:astra:contracts",
       "opus:structure",
+      "astra:structure",
     ]);
   });
 });
@@ -517,10 +554,10 @@ describe("runLenses", () => {
   });
 
   test("runs non-warmup providers at t=0 without waiting on warmup providers or starving concurrency slots", async () => {
-    const reviewers = buildReviewerSpecs(
+    const reviewers = buildReviewerSpecs([
       { model: OPUS_MODEL, effort: "high" },
-      [{ model: ASTRA_MODEL, effort: "medium" }],
-    );
+      { model: ASTRA_MODEL, effort: "medium" },
+    ]);
     const events: string[] = [];
     const opusReplyGate = Promise.withResolvers<void>();
 
@@ -539,18 +576,19 @@ describe("runLenses", () => {
           session.onFirstReply?.();
         }
         events.push(`end ${task.id}`);
-        if (task.id === "astra:contracts") {
+        if (task.id === "astra:structure") {
           opusReplyGate.resolve();
         }
         return { taskId: task.id, reviewerId: task.reviewerId, status: "completed", findings: [] };
       },
     });
 
-    // Both astra tasks complete before opus:correctness even replies, proving blocked opus siblings did not occupy slots.
+    // All astra tasks complete before opus:correctness even replies, proving blocked opus siblings did not occupy slots.
     const opusReplyIndex = events.indexOf("reply opus:correctness");
     expect(events.indexOf("start astra:correctness")).toBeLessThan(opusReplyIndex);
     expect(events.indexOf("start astra:contracts")).toBeLessThan(opusReplyIndex);
-    expect(events.indexOf("end astra:contracts")).toBeLessThan(opusReplyIndex);
+    expect(events.indexOf("start astra:structure")).toBeLessThan(opusReplyIndex);
+    expect(events.indexOf("end astra:structure")).toBeLessThan(opusReplyIndex);
     expect(events.indexOf("start opus:contracts")).toBeGreaterThan(opusReplyIndex);
     expect(events.indexOf("start opus:structure")).toBeGreaterThan(opusReplyIndex);
     expect(results.map((r) => [r.taskId, r.reviewerId])).toEqual([
@@ -559,6 +597,7 @@ describe("runLenses", () => {
       ["astra:correctness", "astra/correctness"],
       ["astra:contracts", "astra/contracts"],
       ["opus:structure", "opus/structure"],
+      ["astra:structure", "astra/structure"],
     ]);
   });
 
@@ -570,13 +609,11 @@ describe("runLenses", () => {
       return { output: { findings: [] }, costUsd: 0, durationMs: 0 };
     }) as unknown as typeof agent.runSession);
 
-    const reviewers = buildReviewerSpecs(
+    const reviewers = buildReviewerSpecs([
       { model: OPUS_MODEL, effort: "high" },
-      [
-        { model: ASTRA_MODEL, effort: "medium" },
-        { model: NEON_MODEL, effort: "high" },
-      ],
-    );
+      { model: ASTRA_MODEL, effort: "medium" },
+      { model: NEON_MODEL, effort: "high" },
+    ]);
     await runLenses(prepared, plan([slice("all", ["app.ts"])]), { reviewers });
 
     expect(extraToolsByTask.get("opus:correctness")).toBe(true);
@@ -585,10 +622,10 @@ describe("runLenses", () => {
   });
 
   test("runs antigravity tasks at t=0 without waiting on warmup providers", async () => {
-    const reviewers = buildReviewerSpecs(
+    const reviewers = buildReviewerSpecs([
       { model: OPUS_MODEL, effort: "high" },
-      [{ model: NEON_MODEL, effort: "high" }],
-    );
+      { model: NEON_MODEL, effort: "high" },
+    ]);
     const events: string[] = [];
     const opusReplyGate = Promise.withResolvers<void>();
 
