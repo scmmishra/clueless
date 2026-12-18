@@ -16,7 +16,7 @@ Clueless is a Bun and TypeScript code review CLI for a committed git branch. It 
 - `src/pipeline/` holds the steps in order:
   - `prepare.ts` exports the snapshots and the diff. `sources.ts` holds what sessions can read besides the snapshot.
   - `plan.ts` infers the intent, lists the constraints and repo rules, and groups the changed files into slices.
-  - `lenses.ts` runs the review lenses: `correctness` and `contracts` per slice, `structure` across the branch.
+  - `lenses.ts` runs the review lenses: `correctness` and `contracts` per slice, conditional `security` and `concurrency` per slice when triggered by the plan, and `structure` across the branch.
   - `dedupe.ts` merges findings that describe the same problem into candidates.
   - `verify.ts` runs read-only verifiers that keep, narrow, or drop each candidate and set its priority.
   - `synthesis.ts` looks for one cause behind three or more verified findings.
@@ -36,7 +36,7 @@ Clueless is a Bun and TypeScript code review CLI for a committed git branch. It 
 
 ## Prompts
 
-- Three lenses review the code: `correctness`, `contracts` and `structure`. Three stage prompts run around them: `plan`, `dedupe` and `verify`.
+- Three always-on lenses review the code (`correctness`, `contracts` and `structure`), plus two conditional per-slice lenses (`security` and `concurrency`). Three stage prompts run around them: `plan`, `dedupe` and `verify`.
 - Lenses overlap on purpose. Each is another chance to catch an issue, and dedupe merges duplicates. Do not add handoffs that tell a lens to leave a topic to another.
 - Say what to look for. Do not write step-by-step methods, unless a test shows a step is needed.
 - Keep examples out of prompts, or take them from domains unrelated to any benchmark branch. An example close to a known answer makes a benchmark prove nothing.

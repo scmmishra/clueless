@@ -119,6 +119,33 @@ describe("reconcilePlan", () => {
     expect(plan.slices.map((s) => s.id)).toEqual(["a"]);
   });
 
+  test("normalizes, deduplicates, and strips unknown extraLenses and securityFocus on slices", () => {
+    const plan = reconcilePlan(
+      modelPlan({
+        slices: [
+          {
+            ...slice("auth", ["a.ts"]),
+            extraLenses: ["concurrency", "security", "concurrency", "unknown" as never],
+            securityFocus: ["access-control", "auth-session", "access-control", "bogus" as never],
+          },
+          {
+            ...slice("webhook", ["w.ts"]),
+            // Tagging securityFocus automatically activates the security lens.
+            securityFocus: ["crypto-webhooks"],
+          },
+          { ...slice("ui", ["b.ts"]), extraLenses: [], securityFocus: [] },
+        ],
+      }),
+      changed("a.ts", "w.ts", "b.ts"),
+    );
+    expect(plan.slices[0]?.extraLenses).toEqual(["security", "concurrency"]);
+    expect(plan.slices[0]?.securityFocus).toEqual(["auth-session", "access-control"]);
+    expect(plan.slices[1]?.extraLenses).toEqual(["security"]);
+    expect(plan.slices[1]?.securityFocus).toEqual(["crypto-webhooks"]);
+    expect(plan.slices[2]?.extraLenses).toBeUndefined();
+    expect(plan.slices[2]?.securityFocus).toBeUndefined();
+  });
+
   test("puts omitted files in an all slice when the model gave none", () => {
     const plan = reconcilePlan(modelPlan(), changed("a.ts", "b.ts"));
     expect(plan.slices).toEqual([

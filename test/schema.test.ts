@@ -72,8 +72,12 @@ describe("v2 schemas", () => {
     contradictions: [],
   };
 
-  test("SliceSchema needs at least one file", () => {
+  test("SliceSchema needs at least one file and validates optional extraLenses and securityFocus", () => {
     expect(SliceSchema.safeParse(slice).success).toBe(true);
+    expect(SliceSchema.safeParse({ ...slice, extraLenses: ["security", "concurrency"] }).success).toBe(true);
+    expect(SliceSchema.safeParse({ ...slice, securityFocus: ["auth-session", "access-control"] }).success).toBe(true);
+    expect(SliceSchema.safeParse({ ...slice, extraLenses: ["performance"] }).success).toBe(false);
+    expect(SliceSchema.safeParse({ ...slice, securityFocus: ["v4-access"] }).success).toBe(false);
     expect(SliceSchema.safeParse({ ...slice, files: [] }).success).toBe(false);
     expect(SliceSchema.safeParse({ ...slice, id: "" }).success).toBe(false);
   });

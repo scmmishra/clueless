@@ -2,26 +2,36 @@ import { join } from "node:path";
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 import { DEFAULT_PROFILE, providerForModel, runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { providerMetadata, shortModelLabel } from "../models.ts";
-import { loadBasePrompt, loadOutputContract, loadReviewerPrompt, loadWritingRules, type ReviewerLens } from "../prompts.ts";
-import { ReviewerOutputSchema, type Finding, type ReviewerFinding, type ReviewPlan, type Slice } from "../schema.ts";
+import {
+  loadBasePrompt,
+  loadOutputContract,
+  loadReviewerPrompt,
+  loadSecurityFocusPrompt,
+  loadWritingRules,
+  type ReviewerLens,
+} from "../prompts.ts";
+import { ReviewerOutputSchema, type ConditionalLensId, type Finding, type ReviewerFinding, type ReviewPlan, type Slice } from "../schema.ts";
 import { describeChange, describePlan, MAX_INLINE_DIFF_CHARS } from "./context.ts";
 import { checkLocation } from "./locations.ts";
 import { DIFF_PATH, type PreparedReview } from "./prepare.ts";
 import { describeSources, GIT_TOOLS, gitHistoryServer } from "./sources.ts";
 
 // Stage 2 of v2. Slice lenses run once per slice. Branch lenses run once, across every slice.
+// Conditional slice lenses run on a slice only when the plan activates them (or when requested with --only).
 export type LensScope = "slice" | "branch";
+export type LensActivation = "always" | "conditional";
 export type LensId = ReviewerLens;
 export type ReviewerId = string;
-export type Lens = { id: LensId; name: string; scope: LensScope };
-export type ReviewerRole = "primary" | "secondary";
-export type ReviewerSpec = { tag: string; role: ReviewerRole; profile: SessionProfile };
+export type Lens = { id: LensId; name: string; scope: LensScope; activation: LensActivation };
+export type ReviewerSpec = { tag: string; profile: SessionProfile };
 
 // Each lens reads its prompt from prompts/reviewers/<id>.md.
 export const LENSES: readonly Lens[] = [
-  { id: "correctness", name: "Correctness & failure", scope: "slice" },
-  { id: "contracts", name: "Contracts, intent & efficiency", scope: "slice" },
-  { id: "structure", name: "Structure & reuse", scope: "branch" },
+  { id: "correctness", name: "Correctness & failure", scope: "slice", activation: "always" },
+  { id: "contracts", name: "Contracts, intent & efficiency", scope: "slice", activation: "always" },
+  { id: "security", name: "Security & trust boundaries", scope: "slice", activation: "conditional" },
+  { id: "concurrency", name: "Concurrency, state & rollout", scope: "slice", activation: "conditional" },
+  { id: "structure", name: "Structure & reuse", scope: "branch", activation: "always" },
 ];
 
 export const LENS_EFFORT: EffortLevel = "medium";
@@ -46,10 +56,7 @@ export function selectLenses(names: readonly string[]): Lens[] {
   return LENSES.filter((lens) => names.includes(lens.id));
 }
 
-export function buildReviewerSpecs(
-  primary: SessionProfile,
-  secondaries: readonly SessionProfile[] = [],
-): ReviewerSpec[] {
+export function buildReviewerSpecs(profiles: readonly SessionProfile[]): ReviewerSpec[] {
   const used = new Map<string, number>();
   const nextTag = (model: string): string => {
     const base = shortModelLabel(model);
@@ -62,10 +69,7 @@ export function buildReviewerSpecs(
     used.set(tag, 1);
     return tag;
   };
-  return [
-    { tag: nextTag(primary.model), role: "primary", profile: primary },
-    ...secondaries.map((profile): ReviewerSpec => ({ tag: nextTag(profile.model), role: "secondary", profile })),
-  ];
+  return profiles.map((profile): ReviewerSpec => ({ tag: nextTag(profile.model), profile }));
 }
 
 // One review session. Slice tasks carry their slice, and their slice diff when the branch has several slices.
@@ -82,10 +86,20 @@ export type ReviewTask = {
   diffPath?: string;
 };
 
+function sliceLensesFor(slice: Slice, sliceLenses: readonly Lens[], forceConditional: boolean): Lens[] {
+  return sliceLenses.filter(
+    (lens) =>
+      lens.activation === "always" ||
+      forceConditional ||
+      Boolean(slice.extraLenses?.includes(lens.id as ConditionalLensId)),
+  );
+}
+
 export function buildReviewTasks(
   plan: ReviewPlan,
   options: {
     lenses?: readonly Lens[];
+    forceConditional?: boolean;
     sliceDiffs?: ReadonlyMap<string, string>;
     idPrefix?: string;
     reviewers?: readonly ReviewerSpec[];
@@ -93,6 +107,7 @@ export function buildReviewTasks(
 ): ReviewTask[] {
   if (plan.slices.length === 0) return [];
   const lenses = options.lenses ?? LENSES;
+  const forceConditional = options.forceConditional ?? false;
   const prefix = options.idPrefix ?? "";
   // With one slice, the slice is the branch, so ids and groups need no slice name.
   const single = plan.slices.length === 1;
@@ -104,7 +119,7 @@ export function buildReviewTasks(
     const profile = reviewers?.[0]?.profile;
     const reviewerTag = reviewers?.[0]?.tag;
     const sliceTasks = plan.slices.flatMap((slice) =>
-      sliceLenses.map((lens) => ({
+      sliceLensesFor(slice, sliceLenses, forceConditional).map((lens) => ({
         id: `${prefix}${single ? lens.id : `slice:${slice.id}:${lens.id}`}`,
         label: lens.id,
         group: single ? SINGLE_SLICE_GROUP : slice.name,
@@ -130,7 +145,7 @@ export function buildReviewTasks(
 
   const sliceTasks = plan.slices.flatMap((slice) =>
     reviewers.flatMap((reviewer) =>
-      sliceLenses.map((lens) => ({
+      sliceLensesFor(slice, sliceLenses, forceConditional).map((lens) => ({
         id: `${prefix}${single ? `${reviewer.tag}:${lens.id}` : `slice:${slice.id}:${reviewer.tag}:${lens.id}`}`,
         label: lens.id,
         group: single ? SINGLE_SLICE_GROUP : slice.name,
@@ -143,19 +158,17 @@ export function buildReviewTasks(
       })),
     ),
   );
-  const branchTasks = reviewers
-    .filter((reviewer) => reviewer.role === "primary")
-    .flatMap((reviewer) =>
-      branchLenses.map((lens) => ({
-        id: `${prefix}${reviewer.tag}:${lens.id}`,
-        label: lens.id,
-        group: BRANCH_GROUP,
-        lens,
-        reviewerId: `${reviewer.tag}/${lens.id}`,
-        reviewerTag: reviewer.tag,
-        profile: reviewer.profile,
-      })),
-    );
+  const branchTasks = reviewers.flatMap((reviewer) =>
+    branchLenses.map((lens) => ({
+      id: `${prefix}${reviewer.tag}:${lens.id}`,
+      label: lens.id,
+      group: BRANCH_GROUP,
+      lens,
+      reviewerId: `${reviewer.tag}/${lens.id}`,
+      reviewerTag: reviewer.tag,
+      profile: reviewer.profile,
+    })),
+  );
   return [...sliceTasks, ...branchTasks];
 }
 
@@ -175,6 +188,16 @@ export function sharedV2ReviewPrompt(prepared: PreparedReview, plan: ReviewPlan 
 
 export function lensRequest(task: ReviewTask): string {
   const { slice } = task;
+  const focus =
+    task.lens.id === "security" && slice?.securityFocus && slice.securityFocus.length > 0
+      ? [
+          "",
+          "## Focus areas for this slice",
+          "",
+          "The review plan flagged these security surfaces for this slice. Check them in depth alongside the general security checks above.",
+          ...slice.securityFocus.flatMap((area) => ["", loadSecurityFocusPrompt(area).trimEnd()]),
+        ]
+      : [];
   const scope = slice
     ? [
         `Review the slice "${slice.name}". ${slice.summary}`,
@@ -194,6 +217,7 @@ export function lensRequest(task: ReviewTask): string {
     : ["Review the whole branch, across every slice. Use the change map and the diff in the system prompt."];
   return [
     loadReviewerPrompt(task.lens.id).trimEnd(),
+    ...focus,
     "",
     ...scope,
     "",
@@ -230,6 +254,8 @@ export type LensSession = {
 export type RunLensesOptions = {
   // Defaults to every lens.
   lenses?: readonly Lens[];
+  // Runs conditional lenses on every slice even when the plan did not activate them (used by --only).
+  forceConditional?: boolean;
   sliceDiffs?: ReadonlyMap<string, string>;
   // Prefix prepended to task ids, such as "retry:" on an empty-review blind retry.
   idPrefix?: string;
@@ -400,6 +426,7 @@ export async function runLenses(
   const sharedPrompt = sharedV2ReviewPrompt(prepared, plan, diff);
   const tasks = buildReviewTasks(plan, {
     lenses: options.lenses,
+    forceConditional: options.forceConditional,
     sliceDiffs: options.sliceDiffs,
     idPrefix: options.idPrefix,
     reviewers: options.reviewers,

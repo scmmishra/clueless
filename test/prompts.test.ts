@@ -9,10 +9,12 @@ import {
   loadOutputContract,
   loadPlanPrompt,
   loadReviewerPrompt,
+  loadSecurityFocusPrompt,
   loadSynthesisPrompt,
   loadVerifyPrompt,
   loadWritingRules,
 } from "../src/prompts.ts";
+import { SecurityFocusSchema } from "../src/schema.ts";
 
 // The tests read the prompt files from disk to check the copies inlined into src/prompts.ts.
 const PROMPTS_DIR = join(import.meta.dir, "..", "prompts");
@@ -20,6 +22,9 @@ const PROMPTS_DIR = join(import.meta.dir, "..", "prompts");
 const PROMPTS: readonly (readonly [string, () => string])[] = [
   [BASE_PROMPT_FILE, () => loadBasePrompt()],
   ...LENSES.map((lens) => [`reviewers/${lens.id}.md`, () => loadReviewerPrompt(lens.id)] as const),
+  ...SecurityFocusSchema.options.map(
+    (area) => [`reviewers/security/${area}.md`, () => loadSecurityFocusPrompt(area)] as const,
+  ),
   ["stages/plan.md", () => loadPlanPrompt()],
   ["stages/dedupe.md", () => loadDedupePrompt()],
   ["stages/verify.md", () => loadVerifyPrompt()],

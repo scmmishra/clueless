@@ -3,7 +3,17 @@ import { dirname, join } from "node:path";
 import { runSession, type SessionLimits, type SessionProfile } from "../agent.ts";
 import { git } from "../git.ts";
 import { loadPlanPrompt } from "../prompts.ts";
-import { ReviewPlanModelSchema, type PullRequestRef, type ReviewPlan, type ReviewPlanModel, type Slice } from "../schema.ts";
+import {
+  ConditionalLensSchema,
+  ReviewPlanModelSchema,
+  SecurityFocusSchema,
+  type ConditionalLensId,
+  type PullRequestRef,
+  type ReviewPlan,
+  type ReviewPlanModel,
+  type SecurityFocusId,
+  type Slice,
+} from "../schema.ts";
 import { describeChange } from "./context.ts";
 import type { ChangedFile, PreparedReview } from "./prepare.ts";
 import type { PullRequest } from "./pull-request.ts";
@@ -79,6 +89,16 @@ export function slugifySliceId(raw: string, used: Set<string>): string {
   return id;
 }
 
+const CONDITIONAL_LENS_ORDER: readonly ConditionalLensId[] = ConditionalLensSchema.options;
+const SECURITY_FOCUS_ORDER: readonly SecurityFocusId[] = SecurityFocusSchema.options;
+
+function normalizeList<T extends string>(raw: readonly string[] | undefined, order: readonly T[]): T[] | undefined {
+  if (!raw || raw.length === 0) return undefined;
+  const picked = new Set(raw);
+  const valid = order.filter((id) => picked.has(id));
+  return valid.length > 0 ? valid : undefined;
+}
+
 function wholeBranchSlice(paths: string[]): Slice {
   return { ...ALL_SLICE, files: paths, contextFiles: [] };
 }
@@ -100,7 +120,19 @@ export function reconcilePlan(raw: ReviewPlanModel, changedFiles: ChangedFile[])
     if (files.length === 0) continue;
     for (const path of files) owned.add(path);
     const contextFiles = keep([...slice.files, ...slice.contextFiles], new Set(files));
-    slices.push({ ...slice, id: slugifySliceId(slice.id, used), files, contextFiles });
+    const securityFocus = normalizeList(slice.securityFocus, SECURITY_FOCUS_ORDER);
+    // Any slice tagged with securityFocus also activates the security lens.
+    const rawExtraLenses = securityFocus ? [...(slice.extraLenses ?? []), "security"] : slice.extraLenses;
+    const extraLenses = normalizeList(rawExtraLenses, CONDITIONAL_LENS_ORDER);
+    const { extraLenses: _ignoredLenses, securityFocus: _ignoredFocus, ...rest } = slice;
+    slices.push({
+      ...rest,
+      id: slugifySliceId(slice.id, used),
+      files,
+      contextFiles,
+      ...(extraLenses ? { extraLenses } : {}),
+      ...(securityFocus ? { securityFocus } : {}),
+    });
   }
   const nonProductionFiles = keep(raw.nonProductionFiles);
 
