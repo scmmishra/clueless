@@ -38,7 +38,7 @@ Each lens prompt ends with an "Other lenses" section that names what the other l
 
 ## How a prompt is built
 
-`src/prompts.ts` loads each file by its path under `prompts/`. `src/prompt-files.ts` runs as a Bun macro and inlines the `reviewers/`, `stages/` and `shared/` folders at build time, so the binary needs no prompts folder.
+`src/prompts.ts` loads each file by its path under `prompts/`. `scripts/build.ts` embeds the `prompts/` folder in the binary, so an installed Clueless needs no prompts folder on disk.
 
 - **Lenses.** `sharedV2ReviewPrompt` in `src/pipeline/lenses.ts` builds one system prompt for every lens session in a run. It joins `reviewers/base.md`, the output contract, the writing rules, the change and its diff, the readable sources, and the review plan. The text is the same byte for byte across sessions, so the API caches it once. `lensRequest` builds the first message. It holds the lens prompt, such as `reviewers/correctness.md`, and the slice's files and diff.
 - **Plan.** `src/pipeline/plan.ts` uses `stages/plan.md` as the system prompt. The first message holds the author's description, the commits, the diff, and the repo guidance files.

@@ -1,7 +1,9 @@
-import { readPromptFiles } from "./prompt-files.ts" with { type: "macro" };
+import { readdirSync, readFileSync } from "node:fs";
+import { join, sep } from "node:path";
 import type { SecurityFocusId } from "./schema.ts";
 
-// Inlined at build time. See src/prompt-files.ts.
+// Folders under prompts/ that sessions read. The README next to them is not prompt text.
+const PROMPT_FOLDERS = ["reviewers", "stages", "shared"];
 const PROMPT_FILES: Readonly<Record<string, string>> = readPromptFiles();
 
 export const BASE_PROMPT_FILE = "reviewers/base.md";
@@ -13,6 +15,21 @@ export const DEDUPE_PROMPT_FILE = "stages/dedupe.md";
 export const VERIFY_PROMPT_FILE = "stages/verify.md";
 
 export type ReviewerLens = "correctness" | "contracts" | "security" | "concurrency" | "structure";
+
+// The compiled binary reads these from its embedded copy of prompts/. See scripts/build.ts.
+// Keys are paths relative to prompts/, with forward slashes.
+function readPromptFiles(): Record<string, string> {
+  const root = join(import.meta.dir, "..", "prompts");
+  const files: Record<string, string> = {};
+  for (const folder of PROMPT_FOLDERS) {
+    for (const entry of readdirSync(join(root, folder), { recursive: true, withFileTypes: true })) {
+      if (!entry.isFile()) continue;
+      const path = join(entry.parentPath, entry.name);
+      files[path.slice(root.length + 1).split(sep).join("/")] = readFileSync(path, "utf8");
+    }
+  }
+  return files;
+}
 
 function promptFile(path: string): string {
   const content = PROMPT_FILES[path];
