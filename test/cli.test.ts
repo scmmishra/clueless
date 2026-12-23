@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import {
   ASTRA_MODEL,
   CARBON_MODEL,
+  exactModel,
   FABLE_MODEL,
   HYDROGEN_MODEL,
   LUNA_MODEL,
@@ -12,7 +13,8 @@ import {
   SONNET_MODEL,
   TERRA_MODEL,
 } from "../src/agent.ts";
-import { candidateLabel, createProgram, helpGuide, recordSafely, verifyOutcome, type Recording, type ReviewOptions } from "../src/cli.ts";
+import { buildRunProfiles, candidateLabel, createProgram, helpGuide, recordSafely, verifyOutcome, type Recording, type ReviewOptions } from "../src/cli.ts";
+import { parseModelSpecList, type ProviderId } from "../src/models.ts";
 import type { ProgressView } from "../src/progress.ts";
 import type { CandidateGroup, VerifierItem } from "../src/schema.ts";
 
@@ -30,6 +32,43 @@ async function parseReviewStrictly(args: string[]): Promise<void> {
   program.commands.forEach((command) => command.exitOverride().configureOutput({ writeErr: () => {} }));
   await program.parseAsync(["review", ...args], { from: "user" });
 }
+
+describe("buildRunProfiles", () => {
+  const options: ReviewOptions = { currentBranch: "HEAD", debug: false };
+  const row = (value: string, resolvedModel: string) => ({ value, resolvedModel, displayName: "", description: "" });
+  // No fable row: a run must need only the shorthands it uses.
+  const claudeModels = [row("opus", "claude-opus-9"), row("sonnet", "claude-sonnet-9"), row("haiku", "claude-haiku-9")];
+
+  function build(run: ReviewOptions, models: string, providers: ProviderId[], listModels = async () => claudeModels) {
+    const notes: string[] = [];
+    const view = { note: (text: string) => void notes.push(text) };
+    return buildRunProfiles(run, parseModelSpecList(models), new Set(providers), view, () => {}, listModels).then(
+      (profiles) => ({ ...profiles, notes }),
+    );
+  }
+
+  test("gives shorthands the exact version and keeps the shorthand as the tag", async () => {
+    const { reviewers, fast, strong } = await build(options, "opus:high,claude-opus-5-5", ["claude"]);
+    expect(reviewers.map(({ tag, profile }) => [tag, exactModel(profile), profile.effort])).toEqual([
+      ["opus", "claude-opus-9", "high"],
+      ["claude-opus-5-5", "claude-opus-5-5", "medium"],
+    ]);
+    expect([exactModel(fast), exactModel(strong)]).toEqual(["claude-sonnet-9", "claude-opus-9"]);
+  });
+
+  test("runs every debug session on the exact Haiku version", async () => {
+    const { reviewers, fast, strong, notes } = await build({ ...options, debug: true }, "haiku", ["claude"]);
+    expect([reviewers[0]!.profile, fast, strong].map(exactModel)).toEqual(Array(3).fill("claude-haiku-9"));
+    expect(notes).toEqual(["Debug mode: claude-haiku-9, effort not supported. Not a real review."]);
+  });
+
+  test("does not ask Claude Code when no Claude model runs", async () => {
+    const { reviewers } = await build(options, "astra", ["codex"], async () => {
+      throw new Error("asked Claude Code");
+    });
+    expect(exactModel(reviewers[0]!.profile)).toBe(ASTRA_MODEL);
+  });
+});
 
 describe("clueless review arguments", () => {
   test("passes the author's intent through", async () => {

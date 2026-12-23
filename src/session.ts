@@ -13,6 +13,8 @@ export type SessionLimits = {
 
 export type SessionStats = {
   name: string;
+  provider: ProviderId;
+  // The exact version that ran, not a shorthand.
   model: string;
   effort?: EffortLevel;
   systemPrompt: string;
@@ -27,7 +29,10 @@ export type SessionStats = {
 
 // Applies to every session in a run. The default profile keeps each stage's own effort.
 export type SessionProfile = {
+  // A Claude shorthand such as opus, or a full model ID.
   model: string;
+  // The version a Claude shorthand stands for in this run. Absent when model is already a full ID.
+  exactModel?: string;
   // Replaces each stage's effort. Null leaves effort unset, for models that do not support it.
   effort?: EffortLevel | null;
   // Keeps each session's transcript in ~/.claude/projects. Sessions are not kept by default.
@@ -36,6 +41,10 @@ export type SessionProfile = {
 };
 
 export const DEFAULT_PROFILE: SessionProfile = { model: OPUS_MODEL };
+
+export function exactModel(profile: SessionProfile): string {
+  return profile.exactModel ?? profile.model;
+}
 
 export type FollowUpContext = {
   // Snapshot-relative paths passed to Read inside readableDir so far.

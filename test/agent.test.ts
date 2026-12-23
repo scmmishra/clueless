@@ -1,7 +1,16 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import type { Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { ModelInfo, Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
-import { extractReadPaths, isInsideDir, recordOpenedFile, runSession, twoTurnPrompt, type SessionStats } from "../src/agent.ts";
+import {
+  exactClaudeModel,
+  extractReadPaths,
+  isInsideDir,
+  lowestEffort,
+  recordOpenedFile,
+  runSession,
+  twoTurnPrompt,
+  type SessionStats,
+} from "../src/agent.ts";
 import { antigravityProvider } from "../src/providers/antigravity.ts";
 import { codexProvider } from "../src/providers/codex.ts";
 
@@ -108,8 +117,10 @@ describe("runSession followUp", () => {
     const receivedPrompts: string[] = [];
     let observedOpened: string[] = [];
     let endedStats: SessionStats | undefined;
+    let queriedModel: string | undefined;
 
-    const fakeQuery = ((params: { prompt: string | AsyncIterable<SDKUserMessage> }) => {
+    const fakeQuery = ((params: { prompt: string | AsyncIterable<SDKUserMessage>; options: { model: string } }) => {
+      queriedModel = params.options.model;
       async function* messages(): AsyncGenerator<SDKMessage> {
         const iterable = params.prompt as AsyncIterable<SDKUserMessage>;
         const iterator = iterable[Symbol.asyncIterator]();
@@ -138,7 +149,7 @@ describe("runSession followUp", () => {
         limits: { maxTurns: 10, maxBudgetUsd: 5, timeoutMs: 5000 },
         readableDir: "/snap",
         alsoReadable: ["/base"],
-        profile: { model: "claude-opus-5-5", onSessionEnd: (stats) => { endedStats = stats; } },
+        profile: { model: "opus", exactModel: "claude-opus-9", onSessionEnd: (stats) => { endedStats = stats; } },
         followUp: (output, { openedFiles }) => {
           observedOpened = [...openedFiles];
           return output.items.length === 1 ? "second look prompt" : undefined;
@@ -147,6 +158,8 @@ describe("runSession followUp", () => {
       fakeQuery,
     );
 
+    expect(queriedModel).toBe("claude-opus-9");
+    expect(endedStats).toMatchObject({ provider: "claude", model: "claude-opus-9" });
     expect(observedOpened).toEqual(["src/opened.ts"]);
     expect(receivedPrompts).toEqual(["first prompt", "second look prompt"]);
     expect(res).toEqual({ output: { items: ["one"] }, followUpOutput: { items: ["two"] }, costUsd: 0.65, durationMs: 160 });
@@ -215,6 +228,37 @@ describe("runSession followUp", () => {
     );
 
     expect(res).toEqual({ output: { items: ["pass-1"] }, costUsd: 1.2, durationMs: 300 });
+  });
+});
+
+describe("Claude model list", () => {
+  const models: ModelInfo[] = [
+    { value: "opus", resolvedModel: "claude-opus-9", displayName: "", description: "" },
+    { value: "sonnet", displayName: "", description: "" },
+    {
+      value: "haiku",
+      resolvedModel: "claude-haiku-9",
+      displayName: "",
+      description: "",
+      supportsEffort: true,
+      supportedEffortLevels: ["low", "high"],
+    },
+  ];
+
+  test("exactClaudeModel maps a shorthand and leaves full IDs alone", () => {
+    expect(exactClaudeModel(models, "opus")).toBe("claude-opus-9");
+    expect(exactClaudeModel(models, "claude-opus-5-5")).toBeUndefined();
+    expect(exactClaudeModel(models, "gpt-6.3-astra")).toBeUndefined();
+  });
+
+  test("exactClaudeModel rejects a shorthand with no row or no version", () => {
+    expect(() => exactClaudeModel(models, "fable")).toThrow('which version "fable" is. Update Claude Code');
+    expect(() => exactClaudeModel(models, "sonnet")).toThrow('which version "sonnet" is. Update Claude Code');
+  });
+
+  test("lowestEffort reads the first supported level, or null without effort support", () => {
+    expect(lowestEffort(models, "haiku")).toBe("low");
+    expect(lowestEffort(models, "opus")).toBeNull();
   });
 });
 

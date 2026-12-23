@@ -1,10 +1,20 @@
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { providerForModel } from "./models.ts";
-import { claudeExecutable, extractReadPaths, lowestEffort, runClaudeSession, twoTurnPrompt, withIdleSession } from "./providers/claude.ts";
+import {
+  claudeExecutable,
+  exactClaudeModel,
+  extractReadPaths,
+  listClaudeModels,
+  lowestEffort,
+  runClaudeSession,
+  twoTurnPrompt,
+  withIdleSession,
+} from "./providers/claude.ts";
 import { getProvider } from "./providers/index.ts";
 import {
   DEFAULT_PROFILE,
+  exactModel,
   isInsideDir,
   outputSchema,
   READ_ONLY_TOOLS,
@@ -37,6 +47,7 @@ export {
 } from "./models.ts";
 export {
   DEFAULT_PROFILE,
+  exactModel,
   READ_ONLY_TOOLS,
   isInsideDir,
   outputSchema,
@@ -49,7 +60,7 @@ export {
   type SessionResult,
   type SessionStats,
 };
-export { claudeExecutable, extractReadPaths, lowestEffort, twoTurnPrompt, withIdleSession };
+export { claudeExecutable, exactClaudeModel, extractReadPaths, listClaudeModels, lowestEffort, twoTurnPrompt, withIdleSession };
 
 export async function runSession<T extends z.ZodType>(
   input: SessionInput<T>,

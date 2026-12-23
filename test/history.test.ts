@@ -76,6 +76,7 @@ function recordLegacyFindings(history: History, runId: string, groups: readonly 
 function session(name: string, systemPrompt: string) {
   return {
     name,
+    provider: "claude" as const,
     model: "claude-haiku-5-5",
     systemPrompt,
     prompt: "Review the change.",

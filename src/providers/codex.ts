@@ -424,6 +424,7 @@ export async function runCodexSession<T extends z.ZodType>(
     rmSync(workDir, { recursive: true, force: true });
     profile.onSessionEnd?.({
       name: input.name,
+      provider: "codex",
       model: profile.model,
       effort: effort ?? undefined,
       systemPrompt: input.systemPrompt,

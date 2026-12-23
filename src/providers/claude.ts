@@ -3,14 +3,17 @@ import {
   query,
   type CanUseTool,
   type EffortLevel,
+  type ModelInfo,
   type Query,
   type SDKResultMessage,
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { BUILD_INFO } from "../build-info.ts";
+import { isClaudeShorthand } from "../models.ts";
 import {
   DEFAULT_PROFILE,
+  exactModel,
   isInsideDir,
   outputSchema,
   READ_ONLY_TOOLS,
@@ -142,7 +145,7 @@ export async function runClaudeSession<T extends z.ZodType>(
     const session = queryFn({
       prompt: followUpGate ? twoTurnPrompt(input.prompt, followUpGate.promise, abortController.signal) : input.prompt,
       options: {
-        model: profile.model,
+        model: exactModel(profile),
         effort,
         pathToClaudeCodeExecutable: claudeExecutable(),
         systemPrompt: input.systemPrompt,
@@ -247,7 +250,8 @@ export async function runClaudeSession<T extends z.ZodType>(
     clearTimeout(timeout);
     profile.onSessionEnd?.({
       name: input.name,
-      model: profile.model,
+      provider: "claude",
+      model: exactModel(profile),
       effort,
       systemPrompt: input.systemPrompt,
       prompt: input.prompt,
@@ -287,9 +291,26 @@ export async function withIdleSession<T>(task: (session: Query) => Promise<T>): 
   }
 }
 
+// The models this Claude Code offers, with the exact version each shorthand stands for.
+export async function listClaudeModels(): Promise<ModelInfo[]> {
+  try {
+    return await withIdleSession((session) => session.supportedModels());
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not read the model list from Claude Code: ${reason}`, { cause: error });
+  }
+}
+
+// The version a shorthand such as opus stands for, or undefined when model is already a full ID.
+export function exactClaudeModel(models: readonly ModelInfo[], model: string): string | undefined {
+  if (!isClaudeShorthand(model)) return undefined;
+  const exact = models.find((entry) => entry.value === model)?.resolvedModel;
+  if (!exact) throw new Error(`Claude Code does not say which version "${model}" is. Update Claude Code and try again.`);
+  return exact;
+}
+
 // Returns the lowest effort level the model supports, or null if it does not support effort.
-export async function lowestEffort(model: string): Promise<EffortLevel | null> {
-  const models = await withIdleSession((session) => session.supportedModels());
+export function lowestEffort(models: readonly ModelInfo[], model: string): EffortLevel | null {
   const info = models.find((entry) => entry.value === model || entry.resolvedModel === model);
   if (!info?.supportsEffort) return null;
   return info.supportedEffortLevels?.[0] ?? "low";

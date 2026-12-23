@@ -1,9 +1,10 @@
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 
-export const OPUS_MODEL = "claude-opus-5-5";
-export const FABLE_MODEL = "claude-fable-5-2";
-export const SONNET_MODEL = "claude-sonnet-5-5";
-export const HAIKU_MODEL = "claude-haiku-5-5";
+// Claude Code maps these shorthands to exact versions, so a new version needs no change here.
+export const OPUS_MODEL = "opus";
+export const FABLE_MODEL = "fable";
+export const SONNET_MODEL = "sonnet";
+export const HAIKU_MODEL = "haiku";
 export const ASTRA_MODEL = "gpt-6.3-astra";
 export const SOL_MODEL = "gpt-6.2-sol";
 export const TERRA_MODEL = "gpt-6.1-terra";
@@ -130,6 +131,10 @@ export function providerForModel(model: string): ProviderId {
   throw new Error(`Unsupported model ${model}.`);
 }
 
+export function isClaudeShorthand(model: string): boolean {
+  return Object.hasOwn(providerMetadata("claude").aliases, model);
+}
+
 export function shortModelLabel(model: string): string {
   for (const [alias, fullModel] of Object.entries(MODEL_NAMES)) {
     if (fullModel === model) return alias;
@@ -162,7 +167,7 @@ export function parseModelSpec(raw: string): ModelSpec {
   const model = Object.hasOwn(MODEL_NAMES, name) ? MODEL_NAMES[name] : isSupportedModelId(name) ? name : undefined;
   if (!model) {
     const names = Object.keys(MODEL_NAMES).join(", ");
-    throw new Error(`Choose from ${names}, or a full model ID such as ${OPUS_MODEL} or ${ASTRA_MODEL}.`);
+    throw new Error(`Choose from ${names}, or a full model ID such as ${ASTRA_MODEL}.`);
   }
   let effort: EffortLevel | undefined;
   if (rawEffort !== undefined) {

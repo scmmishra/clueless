@@ -4,7 +4,7 @@ import { logUpdateStderr } from "log-update";
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { SessionStats } from "./agent.ts";
 import { formatTokenCount, formatUsd, plural } from "./format.ts";
-import { providerForModel, providerMetadata, shortModelLabel } from "./models.ts";
+import { providerMetadata, shortModelLabel } from "./models.ts";
 
 type Style = Parameters<typeof styleText>[0];
 
@@ -379,7 +379,7 @@ export class ProgressView {
   recordSession(stats: SessionStats): void {
     if (!stats.usage) return;
     const tokens = countTokens(stats.usage.modelUsage);
-    const priced = providerMetadata(providerForModel(stats.model)).reportsCost;
+    const priced = providerMetadata(stats.provider).reportsCost;
     this.stats.set(stats.name, {
       name: stats.name,
       model: stats.model,

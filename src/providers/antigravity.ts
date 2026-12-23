@@ -717,6 +717,7 @@ export async function runAntigravitySession<T extends z.ZodType>(
 
     profile.onSessionEnd?.({
       name: input.name,
+      provider: "antigravity",
       model: profile.model,
       effort: (resolvedEffort as EffortLevel | undefined) ?? effort,
       systemPrompt: input.systemPrompt,

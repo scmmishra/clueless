@@ -1,10 +1,13 @@
 #!/usr/bin/env bun
 import { existsSync, statSync } from "node:fs";
 import { dirname, resolve } from "node:path";
-import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
+import type { EffortLevel, ModelInfo } from "@anthropic-ai/claude-agent-sdk";
 import { Command, InvalidArgumentError, Option } from "commander";
 import {
+  exactClaudeModel,
+  exactModel,
   HAIKU_MODEL,
+  listClaudeModels,
   lowestEffort,
   OPUS_MODEL,
   type SessionProfile,
@@ -189,7 +192,7 @@ export function createProgram(
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option(
       "--model <models>",
-      `reviewer model(s), comma-separated or repeated: ${Object.keys(MODEL_NAMES).join(", ")} or full model IDs, with optional :effort (default: opus)`,
+      `reviewer model(s), comma-separated or repeated: ${Object.keys(MODEL_NAMES).join(", ")} or full model IDs, with optional :effort (default: opus). Claude Code sets the version behind opus, fable, sonnet and haiku`,
       collectModels,
     )
     .option(
@@ -517,37 +520,44 @@ type RunProfiles = {
   strong: SessionProfile;
 };
 
-async function buildRunProfiles(
+// Asks Claude Code once per run what its shorthands stand for, so every session and the report name one exact version.
+export async function buildRunProfiles(
   options: ReviewOptions,
   requestedModels: readonly ModelSpec[],
   neededProviders: ReadonlySet<ProviderId>,
-  view: ProgressView,
+  view: Pick<ProgressView, "note">,
   onSessionEnd: (stats: SessionStats) => void,
+  listModels: () => Promise<ModelInfo[]> = listClaudeModels,
 ): Promise<RunProfiles> {
   const keepSessions = options.keepSessions;
+  const claudeModels = neededProviders.has("claude") ? await listModels() : [];
+  const profileFor = (model: string, effort: EffortLevel | null): SessionProfile => ({
+    model,
+    exactModel: exactClaudeModel(claudeModels, model),
+    effort,
+    keepSessions,
+    onSessionEnd,
+  });
   if (keepSessions) view.note("Keeping session transcripts in ~/.claude/projects. History records each session's ID.");
   if (options.debug) {
-    const effort = await lowestEffort(HAIKU_MODEL);
-    view.note(`Debug mode: ${HAIKU_MODEL}, effort ${effort ?? "not supported"}. Not a real review.`);
-    const debugProfile: SessionProfile = { model: HAIKU_MODEL, effort, keepSessions, onSessionEnd };
+    const effort = lowestEffort(claudeModels, HAIKU_MODEL);
+    const debugProfile = profileFor(HAIKU_MODEL, effort);
+    view.note(`Debug mode: ${exactModel(debugProfile)}, effort ${effort ?? "not supported"}. Not a real review.`);
     return {
       reviewers: buildReviewerSpecs([debugProfile]),
       fast: debugProfile,
       strong: debugProfile,
     };
   }
-  const reviewerProfiles: SessionProfile[] = requestedModels.map((spec) => ({
-    model: spec.model,
-    effort: spec.effort ?? options.reasoning ?? LENS_EFFORT,
-    keepSessions,
-    onSessionEnd,
-  }));
+  const reviewerProfiles = requestedModels.map((spec) =>
+    profileFor(spec.model, spec.effort ?? options.reasoning ?? LENS_EFFORT),
+  );
   const orchestrationProvider = selectOrchestrationProvider(neededProviders);
   const { fast, strong } = providerMetadata(orchestrationProvider).orchestration;
   return {
     reviewers: buildReviewerSpecs(reviewerProfiles),
-    fast: { model: fast.model, effort: fast.effort, keepSessions, onSessionEnd },
-    strong: { model: strong.model, effort: strong.effort, keepSessions, onSessionEnd },
+    fast: profileFor(fast.model, fast.effort),
+    strong: profileFor(strong.model, strong.effort),
   };
 }
 
@@ -571,7 +581,7 @@ async function resolvePlan(
 ): Promise<ReviewPlan> {
   const repoGuidance = await loadRepoGuidance(prepared.snapshot.dir);
   if (!options.freshIntent) {
-    const key = { ...planPrompts(prepared, { description, repoGuidance }), model: profile.model };
+    const key = { ...planPrompts(prepared, { description, repoGuidance }), model: exactModel(profile) };
     const reused = recordSafely(recording, view, () => recording.history?.findPlan(key));
     if (reused) return reused;
   }
@@ -862,7 +872,7 @@ async function reviewWithProgress(options: ReviewOptions, view: ProgressView, re
     try {
       recording.run = await recording.history?.startRun({
         prepared,
-        model: profiles.reviewers[0]!.profile.model,
+        model: exactModel(profiles.reviewers[0]!.profile),
         debug: options.debug,
         userIntent: options.intent,
         only: options.only?.map((lens) => lens.id),
@@ -964,7 +974,7 @@ async function reviewAndReport(
       debug: options.debug,
       runName: run?.name,
       reviewerSetup: profiles.reviewers
-        .map((reviewer) => formatModelEffort(reviewer.profile.model, reviewer.profile.effort))
+        .map((reviewer) => formatModelEffort(exactModel(reviewer.profile), reviewer.profile.effort))
         .join(" + "),
       only: options.only?.map((lens) => lens.id),
     };
