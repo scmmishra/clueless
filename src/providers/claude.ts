@@ -10,7 +10,7 @@ import {
 } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { BUILD_INFO } from "../build-info.ts";
-import { isClaudeShorthand } from "../models.ts";
+import { isShorthandOf } from "../models.ts";
 import {
   DEFAULT_PROFILE,
   exactModel,
@@ -303,7 +303,7 @@ export async function listClaudeModels(): Promise<ModelInfo[]> {
 
 // The version a shorthand such as opus stands for, or undefined when model is already a full ID.
 export function exactClaudeModel(models: readonly ModelInfo[], model: string): string | undefined {
-  if (!isClaudeShorthand(model)) return undefined;
+  if (!isShorthandOf("claude", model)) return undefined;
   const exact = models.find((entry) => entry.value === model)?.resolvedModel;
   if (!exact) throw new Error(`Claude Code does not say which version "${model}" is. Update Claude Code and try again.`);
   return exact;

@@ -2,8 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, isAbsolute, resolve } from "node:path";
 import { z } from "zod";
+import { ASTRA_MODEL, isShorthandOf, LUNA_MODEL, SOL_MODEL, TERRA_MODEL } from "../models.ts";
 import {
   DEFAULT_PROFILE,
+  exactModel,
   isInsideDir,
   outputSchema,
   recordOpenedFile,
@@ -15,6 +17,19 @@ import {
 } from "../session.ts";
 
 const CODEX_LOGIN_TIMEOUT_MS = 10_000;
+const CODEX_MODELS_TIMEOUT_MS = 10_000;
+
+// Used when Codex does not list a version for the shorthand.
+const FALLBACK_MODELS: Readonly<Record<string, string>> = {
+  [ASTRA_MODEL]: "gpt-6.3-astra",
+  [SOL_MODEL]: "gpt-6.2-sol",
+  [TERRA_MODEL]: "gpt-6.1-terra",
+  [LUNA_MODEL]: "gpt-6-luna",
+};
+
+const CodexCatalogSchema = z.object({ models: z.array(z.object({ slug: z.string(), visibility: z.string() })) });
+
+export type CodexModel = z.infer<typeof CodexCatalogSchema>["models"][number];
 
 export type CodexTurnSummary = {
   threadId?: string;
@@ -228,6 +243,41 @@ export async function spawnCodexExec(params: CodexExecParams): Promise<CodexExec
   }
 }
 
+export async function listCodexModels(
+  execFn: CodexExecFn = spawnCodexExec,
+  codexBin: string | null = codexExecutable() ?? null,
+): Promise<CodexModel[]> {
+  if (!codexBin) throw new Error("Codex CLI is not available.");
+  const signal = AbortSignal.timeout(CODEX_MODELS_TIMEOUT_MS);
+  const { stdout, stderr, exitCode } = await execFn({ args: [codexBin, "debug", "models"], cwd: tmpdir(), prompt: "", signal });
+  if (signal.aborted) throw new Error(`timed out after ${CODEX_MODELS_TIMEOUT_MS / 1000}s`);
+  if (exitCode !== 0) throw new Error(stderr.trim() || `codex exited with code ${exitCode}`);
+  return CodexCatalogSchema.parse(JSON.parse(stdout)).models;
+}
+
+// Codex names models gpt-<version>-<shorthand>, and hides the ones it is retiring.
+function newestCodexModel(models: readonly CodexModel[], shorthand: string): string | undefined {
+  const versions = models.flatMap(({ slug, visibility }) => {
+    const version = /^gpt-(\d+(?:\.\d+)*)-([a-z]+)$/.exec(slug);
+    return visibility === "list" && version?.[2] === shorthand ? [{ slug, version: version[1]! }] : [];
+  });
+  return versions.sort((a, b) => b.version.localeCompare(a.version, "en", { numeric: true }))[0]?.slug;
+}
+
+// The version a shorthand such as astra stands for, or undefined when model is already a full ID.
+export function exactCodexModel(
+  models: readonly CodexModel[],
+  model: string,
+  warn: (message: string) => void,
+): string | undefined {
+  if (!isShorthandOf("codex", model)) return undefined;
+  const newest = newestCodexModel(models, model);
+  if (newest) return newest;
+  const fallback = FALLBACK_MODELS[model];
+  warn(`Codex lists no version of ${model}, so this run uses ${fallback}.`);
+  return fallback;
+}
+
 function parseCodexError(summary: CodexTurnSummary, stderr: string, exitCode: number): string {
   const raw = summary.error || stderr.trim() || `codex exited with code ${exitCode}`;
   try {
@@ -270,6 +320,7 @@ export async function runCodexSession<T extends z.ZodType>(
     throw new Error("Codex CLI is not available. Install Codex CLI and make sure `codex` is on your PATH.");
   }
   const profile = input.profile ?? DEFAULT_PROFILE;
+  const model = exactModel(profile);
   const effort = sessionEffort(input);
   const workDir = mkdtempSync(join(tmpdir(), "clueless-codex-"));
   const schemaPath = join(workDir, "schema.json");
@@ -313,7 +364,7 @@ export async function runCodexSession<T extends z.ZodType>(
       codexBin,
       "exec",
       "--model",
-      profile.model,
+      model,
       ...effortArgs,
       "-c",
       'approval_policy="never"',
@@ -366,7 +417,7 @@ export async function runCodexSession<T extends z.ZodType>(
           "exec",
           "resume",
           "--model",
-          profile.model,
+          model,
           ...effortArgs,
           "-c",
           'approval_policy="never"',
@@ -425,7 +476,7 @@ export async function runCodexSession<T extends z.ZodType>(
     profile.onSessionEnd?.({
       name: input.name,
       provider: "codex",
-      model: profile.model,
+      model,
       effort: effort ?? undefined,
       systemPrompt: input.systemPrompt,
       prompt: input.prompt,
@@ -437,7 +488,7 @@ export async function runCodexSession<T extends z.ZodType>(
               turns: Math.max(1, totalCommands + completedTurns),
               costUsd: 0,
               modelUsage: {
-                [profile.model]: {
+                [model]: {
                   inputTokens: Math.max(0, totalInput - totalCached),
                   outputTokens: totalOutput,
                   cacheReadInputTokens: totalCached,

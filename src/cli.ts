@@ -13,6 +13,7 @@ import {
   type SessionProfile,
   type SessionStats,
 } from "./agent.ts";
+import { exactCodexModel, listCodexModels, type CodexModel } from "./providers/codex.ts";
 import {
   EFFORT_LEVELS,
   MODEL_NAMES,
@@ -192,7 +193,7 @@ export function createProgram(
     .option("-o, --output <file>", "write the report to this file instead of stdout", parseOutputPath)
     .option(
       "--model <models>",
-      `reviewer model(s), comma-separated or repeated: ${Object.keys(MODEL_NAMES).join(", ")} or full model IDs, with optional :effort (default: opus). Claude Code sets the version behind opus, fable, sonnet and haiku`,
+      `reviewer model(s), comma-separated or repeated: ${Object.keys(MODEL_NAMES).join(", ")} or full model IDs, with optional :effort (default: opus). Claude Code and Codex decide which versions their short names stand for`,
       collectModels,
     )
     .option(
@@ -520,20 +521,35 @@ type RunProfiles = {
   strong: SessionProfile;
 };
 
-// Asks Claude Code once per run what its shorthands stand for, so every session and the report name one exact version.
+type ModelLists = {
+  claude: () => Promise<ModelInfo[]>;
+  codex: () => Promise<CodexModel[]>;
+};
+
+// Asks Claude Code and Codex once per run what their shorthands stand for, so every session and the report name one
+// exact version.
 export async function buildRunProfiles(
   options: ReviewOptions,
   requestedModels: readonly ModelSpec[],
   neededProviders: ReadonlySet<ProviderId>,
-  view: Pick<ProgressView, "note">,
+  view: Pick<ProgressView, "note" | "warn">,
   onSessionEnd: (stats: SessionStats) => void,
-  listModels: () => Promise<ModelInfo[]> = listClaudeModels,
+  listModels: ModelLists = { claude: listClaudeModels, codex: listCodexModels },
 ): Promise<RunProfiles> {
   const keepSessions = options.keepSessions;
-  const claudeModels = neededProviders.has("claude") ? await listModels() : [];
+  const claudeModels = neededProviders.has("claude") ? await listModels.claude() : [];
+  const codexModels = neededProviders.has("codex") ? await codexModelsOrNone(listModels.codex, view) : [];
+  const exactModels = new Map<string, string | undefined>();
+  const exactModelFor = (model: string): string | undefined => {
+    if (!exactModels.has(model)) {
+      const exact = exactClaudeModel(claudeModels, model) ?? exactCodexModel(codexModels, model, (text) => view.warn(text));
+      exactModels.set(model, exact);
+    }
+    return exactModels.get(model);
+  };
   const profileFor = (model: string, effort: EffortLevel | null): SessionProfile => ({
     model,
-    exactModel: exactClaudeModel(claudeModels, model),
+    exactModel: exactModelFor(model),
     effort,
     keepSessions,
     onSessionEnd,
@@ -559,6 +575,16 @@ export async function buildRunProfiles(
     fast: profileFor(fast.model, fast.effort),
     strong: profileFor(strong.model, strong.effort),
   };
+}
+
+// Codex lists its models through a debug command, which may change. A failure falls back to known versions.
+async function codexModelsOrNone(list: ModelLists["codex"], view: Pick<ProgressView, "warn">): Promise<CodexModel[]> {
+  try {
+    return await list();
+  } catch (error) {
+    view.warn(`Could not read the model list from Codex: ${error instanceof Error ? error.message : String(error)}`);
+    return [];
+  }
 }
 
 function planDetail(plan: ReviewPlan): string {

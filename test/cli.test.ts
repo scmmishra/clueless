@@ -39,16 +39,25 @@ describe("buildRunProfiles", () => {
   // No fable row: a run must need only the shorthands it uses.
   const claudeModels = [row("opus", "claude-opus-9"), row("sonnet", "claude-sonnet-9"), row("haiku", "claude-haiku-9")];
 
-  function build(run: ReviewOptions, models: string, providers: ProviderId[], listModels = async () => claudeModels) {
+  const lists = {
+    claude: async () => claudeModels,
+    codex: async () => ["gpt-9-sol", "gpt-9.1-astra"].map((slug) => ({ slug, visibility: "list" })),
+  };
+  const fails = async () => {
+    throw new Error("asked for the list");
+  };
+
+  async function build(run: ReviewOptions, models: string, providers: ProviderId[], listModels: Partial<typeof lists> = {}) {
     const notes: string[] = [];
-    const view = { note: (text: string) => void notes.push(text) };
-    return buildRunProfiles(run, parseModelSpecList(models), new Set(providers), view, () => {}, listModels).then(
-      (profiles) => ({ ...profiles, notes }),
-    );
+    const warnings: string[] = [];
+    const view = { note: (text: string) => void notes.push(text), warn: (text: string) => void warnings.push(text) };
+    const specs = parseModelSpecList(models);
+    const profiles = await buildRunProfiles(run, specs, new Set(providers), view, () => {}, { ...lists, ...listModels });
+    return { ...profiles, notes, warnings };
   }
 
   test("gives shorthands the exact version and keeps the shorthand as the tag", async () => {
-    const { reviewers, fast, strong } = await build(options, "opus:high,claude-opus-5-5", ["claude"]);
+    const { reviewers, fast, strong } = await build(options, "opus:high,claude-opus-5-5", ["claude"], { codex: fails });
     expect(reviewers.map(({ tag, profile }) => [tag, exactModel(profile), profile.effort])).toEqual([
       ["opus", "claude-opus-9", "high"],
       ["claude-opus-5-5", "claude-opus-5-5", "medium"],
@@ -62,11 +71,21 @@ describe("buildRunProfiles", () => {
     expect(notes).toEqual(["Debug mode: claude-haiku-9, effort not supported. Not a real review."]);
   });
 
-  test("does not ask Claude Code when no Claude model runs", async () => {
-    const { reviewers } = await build(options, "astra", ["codex"], async () => {
-      throw new Error("asked Claude Code");
-    });
-    expect(exactModel(reviewers[0]!.profile)).toBe(ASTRA_MODEL);
+  test("uses the newest Codex versions on a Codex run, without asking Claude Code", async () => {
+    const { reviewers, fast, strong, warnings } = await build(options, "astra", ["codex"], { claude: fails });
+    expect(reviewers[0]!.tag).toBe("astra");
+    expect([reviewers[0]!.profile, fast, strong].map(exactModel)).toEqual(["gpt-9.1-astra", "gpt-9-sol", "gpt-9.1-astra"]);
+    expect(warnings).toEqual([]);
+  });
+
+  test("falls back to known Codex versions when Codex cannot list its models, and warns once for each", async () => {
+    const { reviewers, fast, warnings } = await build(options, "astra", ["codex"], { codex: fails });
+    expect([reviewers[0]!.profile, fast].map(exactModel)).toEqual(["gpt-6.3-astra", "gpt-6.2-sol"]);
+    expect(warnings).toEqual([
+      "Could not read the model list from Codex: asked for the list",
+      "Codex lists no version of astra, so this run uses gpt-6.3-astra.",
+      "Codex lists no version of sol, so this run uses gpt-6.2-sol.",
+    ]);
   });
 });
 
@@ -169,7 +188,7 @@ describe("clueless review arguments", () => {
 
   test("rejects an unknown --model, empty --model items, and removed --with", async () => {
     await expect(parseReviewStrictly(["--model", "gpt"])).rejects.toThrow(
-      "Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna, neon, carbon, hydrogen",
+      "Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna, neon, carbon, hydrogen, helium",
     );
     await expect(parseReviewStrictly(["--model", "opus,"])).rejects.toThrow("Invalid model list");
     await expect(parseReviewStrictly(["--with", "astra"])).rejects.toThrow("unknown option");

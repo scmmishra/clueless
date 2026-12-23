@@ -4,7 +4,7 @@ import { logUpdateStderr } from "log-update";
 import type { ModelUsage } from "@anthropic-ai/claude-agent-sdk";
 import type { SessionStats } from "./agent.ts";
 import { formatTokenCount, formatUsd, plural } from "./format.ts";
-import { providerMetadata, shortModelLabel } from "./models.ts";
+import { providerMetadata } from "./models.ts";
 
 type Style = Parameters<typeof styleText>[0];
 
@@ -511,7 +511,7 @@ export class ProgressView {
   private unpricedNote(): string | undefined {
     const unpriced = [...this.stats.values()].filter((session) => !session.priced);
     if (unpriced.length === 0) return undefined;
-    const models = [...new Set(unpriced.map((session) => shortModelLabel(session.model)))];
+    const models = [...new Set(unpriced.map((session) => session.model))];
     const tokens = formatTokenCount(unpriced.reduce((sum, session) => sum + session.tokens, 0));
     const names = models.length === 1 ? models[0] : `${models.slice(0, -1).join(", ")} and ${models.at(-1)}`;
     return models.length === 1

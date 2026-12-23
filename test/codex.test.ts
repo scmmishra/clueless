@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { z } from "zod";
 import { outputSchema, type SessionStats } from "../src/agent.ts";
 import {
+  exactCodexModel,
+  listCodexModels,
   parseCodexJsonl,
   recordCodexOpenedFiles,
   runCodexSession,
@@ -163,7 +165,8 @@ describe("runCodexSession", () => {
         effort: "medium",
         limits: { maxTurns: 10, maxBudgetUsd: 5, timeoutMs: 30_000 },
         profile: {
-          model: "gpt-6.3-astra",
+          model: "astra",
+          exactModel: "gpt-6.3-astra",
           effort: "high",
           onSessionEnd: (stats) => {
             recordedStats = stats;
@@ -371,5 +374,36 @@ describe("runCodexSession", () => {
         "/usr/local/bin/codex",
       ),
     ).rejects.toThrow("output did not match the contract");
+  });
+});
+
+describe("Codex model list", () => {
+  const listed = (...slugs: string[]) => slugs.map((slug) => ({ slug, visibility: "list" }));
+  const noWarning = (message: string) => {
+    throw new Error(message);
+  };
+
+  test("exactCodexModel picks the newest listed version of the shorthand", () => {
+    const models = [
+      ...listed("gpt-6.9-astra", "gpt-6.10-astra", "gpt-6-astra", "gpt-7-sol", "gpt-8-astra-mini"),
+      { slug: "gpt-9-astra", visibility: "hide" },
+    ];
+    expect(exactCodexModel(models, "astra", noWarning)).toBe("gpt-6.10-astra");
+    expect(exactCodexModel(listed("gpt-6.3-luna", "gpt-7-luna"), "luna", noWarning)).toBe("gpt-7-luna");
+  });
+
+  test("exactCodexModel leaves full IDs and other providers' shorthands alone", () => {
+    expect(exactCodexModel([], "gpt-5.4", noWarning)).toBeUndefined();
+    expect(exactCodexModel([], "opus", noWarning)).toBeUndefined();
+  });
+
+  test("listCodexModels reads the catalog and rejects a failed or changed command", async () => {
+    const run = (stdout: string, exitCode = 0) =>
+      listCodexModels(async () => ({ stdout, stderr: "no such command", exitCode }), "codex");
+    expect(await run(JSON.stringify({ models: [{ slug: "gpt-7-sol", visibility: "list", priority: 1 }] }))).toEqual(
+      listed("gpt-7-sol"),
+    );
+    await expect(run("", 2)).rejects.toThrow("no such command");
+    await expect(run(JSON.stringify({ items: [] }))).rejects.toThrow();
   });
 });

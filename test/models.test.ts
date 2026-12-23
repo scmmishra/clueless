@@ -5,6 +5,7 @@ import {
   EFFORT_LEVELS,
   FABLE_MODEL,
   HAIKU_MODEL,
+  HELIUM_MODEL,
   HYDROGEN_MODEL,
   LUNA_MODEL,
   MODEL_NAMES,
@@ -37,14 +38,12 @@ describe("MODEL_NAMES and provider metadata", () => {
       neon: NEON_MODEL,
       carbon: CARBON_MODEL,
       hydrogen: HYDROGEN_MODEL,
+      helium: HELIUM_MODEL,
     });
-    expect(ASTRA_MODEL).toBe("gpt-6.3-astra");
-    expect(SOL_MODEL).toBe("gpt-6.2-sol");
-    expect(TERRA_MODEL).toBe("gpt-6.1-terra");
-    expect(LUNA_MODEL).toBe("gpt-6-luna");
     expect(NEON_MODEL).toBe("gemini-4-neon");
     expect(CARBON_MODEL).toBe("gemini-4-carbon");
     expect(HYDROGEN_MODEL).toBe("gemini-4-hydrogen");
+    expect(HELIUM_MODEL).toBe("gemini-helium");
   });
 
   test("identifies providers from model IDs and aliases", () => {
@@ -63,6 +62,7 @@ describe("MODEL_NAMES and provider metadata", () => {
     expect(providerForModel("neon")).toBe("antigravity");
     expect(providerForModel("carbon")).toBe("antigravity");
     expect(providerForModel("hydrogen")).toBe("antigravity");
+    expect(providerForModel("helium")).toBe("antigravity");
     expect(providerForModel("gemini-4-neon")).toBe("antigravity");
     expect(providerForModel("gemini-pro-orchestrator-neon")).toBe("antigravity");
     expect(() => providerForModel("llama-3")).toThrow("Unsupported model");
@@ -151,7 +151,7 @@ describe("parseModelSpec and parseModelSpecList", () => {
       expect(() => parseModelSpec(bad)).toThrow();
     }
     expect(() => parseModelSpec("gpt")).toThrow(
-      "Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna, neon, carbon, hydrogen",
+      "Choose from opus, fable, sonnet, haiku, astra, sol, terra, luna, neon, carbon, hydrogen, helium",
     );
     expect(() => parseModelSpec("opus:extreme")).toThrow(`Choose from ${EFFORT_LEVELS.join(", ")}`);
   });

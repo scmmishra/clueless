@@ -1,17 +1,19 @@
 import type { EffortLevel } from "@anthropic-ai/claude-agent-sdk";
 
-// Claude Code maps these shorthands to exact versions, so a new version needs no change here.
+// Claude Code says which versions its shorthands stand for. Codex ones stand for the newest version Codex lists.
 export const OPUS_MODEL = "opus";
 export const FABLE_MODEL = "fable";
 export const SONNET_MODEL = "sonnet";
 export const HAIKU_MODEL = "haiku";
-export const ASTRA_MODEL = "gpt-6.3-astra";
-export const SOL_MODEL = "gpt-6.2-sol";
-export const TERRA_MODEL = "gpt-6.1-terra";
-export const LUNA_MODEL = "gpt-6-luna";
+export const ASTRA_MODEL = "astra";
+export const SOL_MODEL = "sol";
+export const TERRA_MODEL = "terra";
+export const LUNA_MODEL = "luna";
+// Antigravity shorthands name fixed versions. Update them by hand when `agy models` lists newer ones.
 export const NEON_MODEL = "gemini-4-neon";
 export const CARBON_MODEL = "gemini-4-carbon";
 export const HYDROGEN_MODEL = "gemini-4-hydrogen";
+export const HELIUM_MODEL = "gemini-helium";
 
 // Adding a new provider family starts by adding its ProviderId and ProviderMetadata entry here,
 // then registering its runtime adapter in src/providers/index.ts.
@@ -85,6 +87,7 @@ export const PROVIDER_METADATA: readonly ProviderMetadata[] = [
       neon: NEON_MODEL,
       carbon: CARBON_MODEL,
       hydrogen: HYDROGEN_MODEL,
+      helium: HELIUM_MODEL,
     },
     matchesModelId: (model) => model.startsWith("gemini-") && model.length > "gemini-".length,
     orchestration: {
@@ -131,8 +134,8 @@ export function providerForModel(model: string): ProviderId {
   throw new Error(`Unsupported model ${model}.`);
 }
 
-export function isClaudeShorthand(model: string): boolean {
-  return Object.hasOwn(providerMetadata("claude").aliases, model);
+export function isShorthandOf(provider: ProviderId, model: string): boolean {
+  return Object.hasOwn(providerMetadata(provider).aliases, model);
 }
 
 export function shortModelLabel(model: string): string {
@@ -167,7 +170,7 @@ export function parseModelSpec(raw: string): ModelSpec {
   const model = Object.hasOwn(MODEL_NAMES, name) ? MODEL_NAMES[name] : isSupportedModelId(name) ? name : undefined;
   if (!model) {
     const names = Object.keys(MODEL_NAMES).join(", ");
-    throw new Error(`Choose from ${names}, or a full model ID such as ${ASTRA_MODEL}.`);
+    throw new Error(`Choose from ${names}, or a full model ID such as ${NEON_MODEL}.`);
   }
   let effort: EffortLevel | undefined;
   if (rawEffort !== undefined) {

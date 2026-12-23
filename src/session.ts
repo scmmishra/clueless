@@ -29,9 +29,9 @@ export type SessionStats = {
 
 // Applies to every session in a run. The default profile keeps each stage's own effort.
 export type SessionProfile = {
-  // A Claude shorthand such as opus, or a full model ID.
+  // A shorthand such as opus, or a full model ID.
   model: string;
-  // The version a Claude shorthand stands for in this run. Absent when model is already a full ID.
+  // The version a Claude or Codex shorthand stands for in this run. Absent when model is already a full ID.
   exactModel?: string;
   // Replaces each stage's effort. Null leaves effort unset, for models that do not support it.
   effort?: EffortLevel | null;
